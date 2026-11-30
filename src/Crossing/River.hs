@@ -98,21 +98,22 @@ type WorkspaceId = String
 
 
 -- Cache of River's Window Management state
-data CrossingState = CrossingState { windows  :: Map WindowHandle Window
-                           , outputs  :: Map OutputHandle Output
-                           , seats    :: Map SeatHandle   Seat
-                           , bindings :: Map RiverXKBBinding Binding
+data CrossingState = CrossingState
+        { windows  :: Map WindowHandle Window
+        , outputs  :: Map OutputHandle Output
+        , seats    :: Map SeatHandle   Seat
+        , bindings :: Map RiverXKBBinding Binding
 
-                           -- Seats registered since last manage block.
-                            -- These are needed so that we can set up bindings.
-                            -- Setting up bindings in non-idempotent, so
-                           -- unlike in the case of window layouts, we can't
-                           -- just re-do everything from scratch and expect
-                           -- it to be ok.
-                           , newSeats :: [SeatHandle]
+        -- Seats registered since last manage block.
+        -- These are needed so that we can set up bindings.
+        -- Setting up bindings in non-idempotent, so
+        -- unlike in the case of window layouts, we can't
+        -- just re-do everything from scratch and expect
+        -- it to be ok.
+        , newSeats :: [SeatHandle]
 
-                           , currLayout :: Layout WindowHandle
-                           }
+        , currLayout :: Layout WindowHandle
+        }
 
 -- Immutable configuration
 data CrossingConfig l = CrossingConfig
