@@ -18,7 +18,7 @@ extra-doc-files:    CHANGELOG.md
 -- until OverloadedRecordUpdate is stable.
 -- See: https://discourse.haskell.org/t/what-are-you-supposed-to-do-about-wambiguous-fields/9545/13
 common warnings
-    ghc-options: -Wall -Wno-ambiguous-fields
+    ghc-options: -Wall -Werror -Wno-ambiguous-fields
 
 common language
     default-language: GHC2024
