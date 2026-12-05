@@ -32,13 +32,15 @@ workspaces tags l = Workspaces
     }
 
 data Workspaces l a = Workspaces
-    { seats      :: M.Map SeatHandle OutputHandle
+    { seats      :: M.Map SeatHandle (SeatInfo a)
     , outputs    :: B.Bimap OutputHandle Tag
     , workspaces :: M.Map Tag (Workspace l a)
-
     , unassignedSeats :: [SeatHandle] -- seats that haven't been assigned an
     }
 deriving instance (Show a, Show (l a)) => Show (Workspaces l a)
+
+data SeatInfo a = SeatInfo { handle :: OutputHandle, focused :: M.Map Tag a }
+deriving instance (Show a) => Show (SeatInfo a)
 
 data Workspace l a = Workspace { layout :: l a
                                , wins   :: [a]
@@ -86,7 +88,7 @@ instance (Eq a, Show a, Typeable a, LayoutClass l a)
         -- or the first output's workspace or else the first workspace.
         mseat <- lift currentSeat'
         tag <- hoistMaybe $   (mseat
-                                 >>= flip M.lookup l.seats
+                                 >>= flip M.lookup l.seats >>= (Just . (.handle))
                                  >>= flip B.lookup l.outputs)
                           <|> (listToMaybe $ B.elems l.outputs)
                           <|> (listToMaybe $ M.keys l.workspaces)
@@ -105,12 +107,12 @@ instance (Eq a, Show a, Typeable a, LayoutClass l a)
         pure l { outputs = B.insert o unassigned l.outputs }
     handleMessage l m | Just (OutputDestroyed o) <- fromMessage @(WindowMessages a) m = pure $ Just $
         l { outputs = B.delete o l.outputs
-          , unassignedSeats = [s | (s, o') <- M.toList l.seats, o == o']
+          , unassignedSeats = [s | (s, oi') <- M.toList l.seats, o == oi'.handle]
           }
     handleMessage l m | Just (SeatCreated s) <- fromMessage @(WindowMessages a) m =
      do firstOutput <- listToMaybe . M.keys . (.outputs) <$> get
         case firstOutput of
-          Just o  -> pure $ Just $ l { seats = M.insert s o l.seats }
+          Just o  -> pure $ Just $ l { seats = M.insert s (SeatInfo o M.empty) l.seats }
           Nothing -> pure $ Just $ l { unassignedSeats = s:l.unassignedSeats }
     handleMessage l m | Just (SeatDestroyed s) <- fromMessage @(WindowMessages a) m =
         pure $ Just $ l { seats = M.delete s l.seats
@@ -120,7 +122,7 @@ instance (Eq a, Show a, Typeable a, LayoutClass l a)
     -- Workspace Management ---------------------------------------------------
     handleMessage l m | Just (FocusOutput s o) <- toWorkspaceMessage @a m =
         whenMaybe (M.member s l.seats && B.member o l.outputs) $
-            pure $ l { seats = M.insert s o l.seats }
+            pure $ l { seats = M.insert s (SeatInfo o M.empty) l.seats }
     handleMessage l m | Just (WorkspaceForOutput o t) <- toWorkspaceMessage @a m =
         whenMaybe (M.member t l.workspaces && B.member o l.outputs) $
             pure $ l { outputs = B.insert o t l.outputs } --- XXX
@@ -131,7 +133,7 @@ instance (Eq a, Show a, Typeable a, LayoutClass l a)
                          ) l.workspaces }
 
     handleMessage l m | Just (View s t) <- toWorkspaceMessage @a m = runMaybeT $ do
-        o <- hoistMaybe $ M.lookup s l.seats
+        o <- hoistMaybe $ M.lookup s l.seats >>= Just . (.handle)
         l' <- MaybeT (handleMessage l $ SomeMessage $ WorkspaceForOutput @a o t)
         -- If workspace was already assigned, o and o' may differ.
         o' <- hoistMaybe $ B.lookupR t l'.outputs
@@ -140,7 +142,7 @@ instance (Eq a, Show a, Typeable a, LayoutClass l a)
     -- Fall back --------------------------------------------------------------
     handleMessage this m = runMaybeT $ do
         seat <- MaybeT currentSeat'
-        oh <- hoistMaybe $ M.lookup seat this.seats
+        oh <- hoistMaybe $ M.lookup seat this.seats >>= Just . (.handle)
         tag <- hoistMaybe $ B.lookup oh this.outputs
         ws <- hoistMaybe $ M.lookup tag this.workspaces
         l' <- MaybeT $ handleMessage ws.layout m

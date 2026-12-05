@@ -34,6 +34,10 @@ library
                     , Crossing.XKB
                     , Crossing.River
                     , Crossing.Layout.Core
+                    , Crossing.Layout.Choose
+                    , Crossing.Layout.Full
+                    , Crossing.Layout.Tall
+                    , Crossing.Layout.Mirror
                     , Crossing.Layout.Float
                     , Crossing.Layout.Workspaces
     include-dirs:     .build/protocol/,
