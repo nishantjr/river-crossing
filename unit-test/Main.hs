@@ -1,9 +1,10 @@
 import Test.Tasty
 import Test.Tasty.HUnit
 
+basic :: TestTree
 basic = testGroup "Basic"
     [ testCase "two plus two" $
-        assertEqual "" (2 + 2) 4
+        assertEqual @Integer "" (2 + 2) 4
     ]
 
 main :: IO ()
