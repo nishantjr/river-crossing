@@ -9,14 +9,16 @@ import           Data.List (find)
 -- This differs from XMonad's implementation in that tracking of the focused
 -- window happens in the Layout rather than through a StackSet provided by the
 -- WM. We explicitly track the focus of the first Seat, and ignore all others.
-full :: Full a
+full :: Full x a
 full = Full Nothing
 
-data Full a = Full (Maybe a) deriving (Show, Read)
+data Full x a = Full (Maybe a) deriving (Show, Read)
 
-instance LayoutClass Full WindowHandle where
+instance MonadCrossing x => LayoutClass Full x WindowHandle where
+    description _ = "Full"
+
     doLayout (Full a) r ws = do
-        focused <- focusedWindow'
+        focused <- liftCrossing firstSeatFocused
         let fullWin = (inWs focused) <|> (inWs a)
         case fullWin of
             Just f  -> pure ([(f, r)], Just (Full $ Just f))
@@ -24,4 +26,4 @@ instance LayoutClass Full WindowHandle where
       where
           inWs = find (flip elem ws)
 
-    description _ = "Full"
+    onBroadcast _ _ = pure Nothing

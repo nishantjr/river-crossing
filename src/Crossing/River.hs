@@ -1,5 +1,6 @@
-{-# LANGUAGE OverloadedRecordDot #-}
+{-# LANGUAGE DerivingVia #-}
 {-# LANGUAGE DuplicateRecordFields #-}
+{-# LANGUAGE OverloadedRecordDot #-}
 {-# OPTIONS -Wno-unused-top-binds #-} -- Record fields
 
 module Crossing.River (
@@ -16,12 +17,14 @@ module Crossing.River (
     , Seat(..), SeatHandle
     , Window(..), WindowHandle
 
-    , CrossingState(..)
-    , CrossingConfig(..), Crossing, runCrossing
+    , CrossingState(..) , CrossingConfig(..), Crossing, runCrossing
+    , MonadCrossing, liftCrossing
     , shell
 
+    , SeatedT, getSeat
+
     , withFocused, focusedWindow
-    , currentSeat', focusedWindow'
+    , firstSeat, firstSeatFocused
     , focusWindow, focusNext, focusPrev
 
     , informFullscreen, informNotFullscreen, toggleInformFullscreen
@@ -37,9 +40,10 @@ import           Control.Applicative ((<|>))
 import           Control.Monad (forM_, void, when)
 import           Control.Monad.State
 import           Control.Monad.Trans.Maybe (MaybeT(..), runMaybeT)
-import           Control.Monad.Extra (fromMaybeM, whenJust, ifM)
-import           Control.Monad.Trans.Reader (ask, runReaderT, ReaderT)
+import           Control.Monad.Extra (fromMaybeM, whenJust, whenJustM, ifM)
+import           Control.Monad.Trans.Reader (ask, runReaderT, ReaderT(..))
 import           Data.Int (Int32)
+import           Data.Kind (Type)
 import qualified Data.List as L
 import           Data.List ((\\))
 import           Data.Map (Map)
@@ -112,17 +116,25 @@ data CrossingState = CrossingState
         -- it to be ok.
         , newSeats :: [SeatHandle]
 
-        , currLayout :: Layout WindowHandle
+        , currLayout :: Layout Crossing WindowHandle
         }
 
 -- Immutable configuration
 data CrossingConfig l = CrossingConfig
-        { layout       :: l WindowHandle
+        { layout       :: l Crossing WindowHandle
         , onStartup    :: Crossing ()
-        , keyBindings  :: M.Map (Modifier,KeySym) (SeatHandle -> Crossing ())
+        , keyBindings  :: M.Map (Modifier,KeySym) (SeatedT Crossing ())
         }
 
 type Crossing = ReaderT (CrossingConfig Layout) (StateT CrossingState IO)
+
+class Monad m => MonadCrossing m where
+    liftCrossing :: Crossing a -> m a
+instance {-# OVERLAPPING #-} MonadCrossing Crossing where
+    liftCrossing m = m
+instance {-# OVERLAPPABLE #-} (MonadTrans t, MonadCrossing m)
+        => MonadCrossing (t m) where
+    liftCrossing m = lift $ liftCrossing m
 
 --- | Run the 'Crossing'' monad, given a chunk of 'Crossing' monad code, and an initial
 --  state. Return the result, and final state
@@ -183,11 +195,11 @@ manageAndRender (WMManageStart wm) = do
   where
     mkProposeDim (win, (Rectangle _x _y w h))
         = (WindowProposeDimensions win w h)
-    bindSeat :: RiverXKBBindings -> SeatHandle -> (Modifier, KeySym, SeatHandle -> Crossing ()) -> Crossing [Request]
+    bindSeat :: RiverXKBBindings -> SeatHandle -> (Modifier, KeySym, SeatedT Crossing ()) -> Crossing [Request]
     bindSeat xkb seat (modifier, sym, act) =
       do binding <- liftIO $ riverXKBGetBinding xkb seat sym modifier
          st <- get
-         put st { bindings = M.insert binding (Binding $ act seat) st.bindings
+         put st { bindings = M.insert binding (Binding $ act.runSeated seat) st.bindings
                 , newSeats = L.delete seat st.newSeats
                 }
          liftIO $ riverXKBBindingAddEventListeners binding
@@ -213,31 +225,31 @@ cacheRiverState (WMWindow _wm win) = runMaybeT $
     do st <- get
        let node = riverWindowGetNode win
        put $ st { windows = M.insert win (Window win node False) st.windows }
-       -- Focus newly created window. This could be obtusive--perhaps
+       -- Focus newly created window. This could be obtrusive--perhaps
        -- we want to this to happen for particular types of windows, or
        -- make it user configurable?
        forM_ (M.elems st.seats) $ \s -> do
-          when (isNothing s.focused) (lift $ focusWindow s.handle win)
-       lift $ sendMessage (WindowCreated win)
+          when (isNothing s.focused) (lift $ (focusWindow win).runSeated s.handle)
+       lift $ broadcastMessage (WindowCreated win)
        pure []
 cacheRiverState (WindowClosed win) = runMaybeT $
     do st <- get
        put $ st { windows = M.delete win st.windows }
        -- focus next window if closed window is currently focused.
        forM_ (M.elems st.seats) $ \s -> do
-          when ((Just win) == s.focused) (lift $ focusNext s.handle)
-       lift $ sendMessage (WindowDestroyed win)
+          when ((Just win) == s.focused) (lift $ focusNext.runSeated s.handle)
+       lift $ broadcastMessage (WindowDestroyed win)
        pure []
 
 cacheRiverState (WMOutput _wm output) = runMaybeT $
     do st <- get
        put $ st { outputs = M.insert output (Output output Nothing Nothing Nothing) (st.outputs) }
-       lift $ sendMessage (OutputCreated @WindowHandle output)
+       lift $ broadcastMessage (OutputCreated @WindowHandle output)
        pure []
 cacheRiverState (OutputRemoved output) = runMaybeT $
     do st <- get
        put $ st { outputs = M.delete output st.outputs }
-       lift $ sendMessage (OutputDestroyed @WindowHandle  output)
+       lift $ broadcastMessage (OutputDestroyed @WindowHandle  output)
        pure []
 cacheRiverState (OutputWlOutput output wl) = runMaybeT $
     do st <- get
@@ -257,12 +269,12 @@ cacheRiverState (WMSeat _wm seat) = runMaybeT $
        put $ st { seats = M.insert seat (Seat seat Nothing) st.seats
                 , newSeats = st.newSeats ++ [seat]
                 }
-       lift $ sendMessage (SeatCreated @WindowHandle seat)
+       lift $ broadcastMessage (SeatCreated @WindowHandle seat)
        pure []
 cacheRiverState (SeatRemoved seat) = runMaybeT $
     do st <- get
        put $ st { seats = M.delete seat st.seats }
-       lift $ sendMessage (SeatDestroyed @WindowHandle seat)
+       lift $ broadcastMessage (SeatDestroyed @WindowHandle seat)
        pure []
 
 cacheRiverState _ = pure Nothing
@@ -272,116 +284,78 @@ cacheRiverState _ = pure Nothing
 -- Layouts
 -- =======
 
+newtype SeatedT (x :: Type -> Type) a = Seated { runSeated :: SeatHandle -> x a }
+    deriving (Functor, Applicative, Monad) via (ReaderT SeatHandle x)
+deriving via (ReaderT SeatHandle) instance MonadTrans SeatedT
+
+getSeat :: Monad x => SeatedT x SeatHandle
+getSeat = Seated (\s -> pure s)
+
+
+-- | Implementations of the Layout class define how windows are arranged,
+-- via 'doLayout'. Layouts may handle "messages" sent to them. These messages
+-- allow a layout to update its state in response to user interaction or other
+-- triggers.
+--
+-- Messages may be recieved in one of two contexts--messages sent in response
+-- to a keyboard or mouse event initiated by a "seat". These messages are sent
+-- in a 'SeatedT' context that includes information about the intiating seat.
+-- Layout combinators are exepected to propagate the message into sub-layouts,
+-- prioritizing those in the path of the focused window, and then those visible,
+-- until one hanndles it. Messages may also be "broadcast" sending propagating
+-- through all sub-layouts.
+--
+-- Each 'LayoutClass' instance is parametric over a 'Monad'. This allows it to
+-- request a context in which it may operate. For example, something akin to
+-- XMonad's 'pureMessage' and 'pureLayout' may be achieved by requesting an
+-- unconstrained layout. We may also request a Monad that meets the 'MonadIO'
+-- constraint in case we which to have external side affects, or the
+-- 'MonadCrossing' constraint if we which to access or affect the window managers
+-- state beyong updating this layouts state.
+--
+class (Show (l x a), Typeable l, Monad x) => LayoutClass l x a    where
+    description :: l x a -> String
+
+    -- | Arrange the windows withing the layout.
+    doLayout  :: l x a -> Rectangle -> [a] -> x ([(a, Rectangle)], Maybe (l x a))
+
+    -- | Handle a message. Returns Nothing if the message was not handled.
+    -- Otherwise, returns the updated, possibly unchanged, Layout.
+    --
+    -- In the case of combinators, the message may be propated serialy through
+    -- each of its sublayouts. Generally, it would propagate to sub-layouts
+    -- first along the "focused" path, then to other visible ones, and
+    -- finally to non-visible ones. Propagation stops once some layout has
+    -- handled the message.
+    --
+    -- A combinator may decide the "focused" path by looking for the sublayout
+    -- that manages the focused window for the seat provided by the SeatedT
+    -- transformer.
+    onMessage :: l x a -> SomeMessage -> SeatedT x (Maybe (l x a))
+    onMessage l m = lift $ onBroadcast l m
+
+    -- | Handle a message and, in the case of combinators broadcast to all
+    -- sublayouts. Returns Nothing if the message was not handled.
+    -- Otherwise, returns the updated, possibly unchanged, Layout.
+    onBroadcast:: l x a -> SomeMessage -> x (Maybe (l x a))
+
+
 -- | An existential type that can hold any object that is in 'Read'
 --   and 'LayoutClass'.
-data Layout a = forall l. (LayoutClass l a) => Layout (l a)
+data Layout x a = forall l. (LayoutClass l x a) => Layout (l x a)
 
--- | Every layout must be an instance of 'LayoutClass', which defines
--- the basic layout operations along with a sensible default for each.
---
--- All of the methods have default implementations, so there is no
--- minimal complete definition.  They do, however, have a dependency
--- structure by default; this is something to be aware of should you
--- choose to implement one of these methods.  Here is how a minimal
--- complete definition would look like if we did not provide any default
--- implementations:
---
--- * 'doLayout' || 'pureLayout'
---
--- * 'handleMessage' || 'pureMessage'
---
--- * 'description'
---
--- Note that any code which /uses/ 'LayoutClass' methods should only
--- ever call 'doLayout', 'handleMessage', and 'description'!  In
--- other words, the only calls to 'pureMessage', and other
--- such methods should be from the default implementations of
--- 'doLayout', 'handleMessage', and so on.  This ensures that the
--- proper methods will be used, regardless of the particular methods
--- that any 'LayoutClass' instance chooses to define.
---
--- This differs from XMonad's LayoutClass in two ways.
--- First, it uses [a] rather than Stack. XMonad's Stack
--- encodes the focused window in a zipper structure to allow layouts to
--- take into account the focused window. This makes the assumption
--- that there is only a single focused window. This assumption does not
--- hold on Wayland, where there may be multiple seats.
--- There are ways we could work around this---e.g. by using the focus
--- information from the first seat and ignoring the others, or by separating
--- the concepts of 'master window' from the focused one. In either case,
--- these workarounds may be implemented in the Layout itself (the focus
--- information is accessible through the window manager Monad).
---
--- Second, it does not take into account workspaces or floating windows.
--- Since these are opinionated, these are best handled through layout
--- combinators.
---
--- If we are interested in bringing over XMonad layouts wholesale and
--- unchanged, something that could work for the pure-er layouts, we
--- can implement a compatibility `XMonadLayout` combinator that allows
--- using XMonad's interface.
-class (Show (layout a), Typeable layout) => LayoutClass layout a where
-
-    -- | Given a 'Rectangle' in which to place the windows, and a list
-    -- of windows, return a list of windows with their corresponding
-    -- Rectangles. If an element is not given a Rectangle by
-    -- 'doLayout', then it is not shown on screen. The order of
-    -- windows in this list should be the desired stacking order.
-    --
-    -- Also possibly return a modified layout (by returning @Just
-    -- newLayout@), if this layout needs to be modified (e.g. if it
-    -- keeps track of some sort of state).  Return @Nothing@ if the
-    -- layout does not need to be modified.
-    --
-    -- Layouts which do not need access to the 'Crossing' monad ('IO', window
-    -- manager state, or configuration) and do not keep track of their
-    -- own state should implement 'pureLayout' instead of 'doLayout'.
-    doLayout    :: layout a -> Rectangle -> [a]
-                -> Crossing ([(a, Rectangle)], Maybe (layout a))
-    doLayout l r ws = return (pureLayout l r ws, Nothing)
-
-    -- | This is a pure version of 'doLayout', for cases where we
-    -- don't need access to the 'Crossing' monad to determine how to layout
-    -- the windows, and we don't need to modify the layout itself.
-    pureLayout  :: layout a -> Rectangle -> [a] -> [(a, Rectangle)]
-    pureLayout _ _ []    = []
-    pureLayout _ r (w:_) = [(w, r)]
-
-    -- | 'handleMessage' performs message handling.  If
-    -- 'handleMessage' returns @Nothing@, then the layout did not
-    -- respond to the message and the screen is not refreshed.
-    -- Otherwise, 'handleMessage' returns an updated layout and the
-    -- screen is refreshed.
-    --
-    -- Layouts which do not need access to the 'Crossing' monad to decide how
-    -- to handle messages should implement 'pureMessage' instead of
-    -- 'handleMessage' (this restricts the risk of error, and makes
-    -- testing much easier).
-    handleMessage :: layout a -> SomeMessage -> Crossing (Maybe (layout a))
-    handleMessage l = return . pureMessage l
-
-    -- | Respond to a message by (possibly) changing our layout, but
-    -- taking no other action.  If the layout changes, the screen will
-    -- be refreshed.
-    pureMessage :: layout a -> SomeMessage -> Maybe (layout a)
-    pureMessage _ _ = Nothing
-
-    -- | This should be a human-readable string that is used when
-    -- selecting layouts by name.  The default implementation is
-    -- 'show', which is in some cases a poor default.
-    description :: layout a -> String
-    description      = show
-
-instance LayoutClass Layout WindowHandle where
-    doLayout (Layout l) r s  = fmap (fmap Layout) `fmap` doLayout l r s
-    handleMessage (Layout l) = fmap (fmap Layout) . handleMessage l
+instance Monad x => LayoutClass Layout x WindowHandle where
     description (Layout l)   = description l
+    doLayout (Layout l) r s  = fmap (fmap Layout) `fmap` doLayout l r s
+    onMessage (Layout l) = fmap (fmap Layout) . onMessage l
+    onBroadcast (Layout l) = fmap (fmap Layout) . onBroadcast l
 
-instance Show (Layout a) where show (Layout l) = show l
+instance Show (Layout x a) where
+    show (Layout l) = show l
 
 -- | Based on ideas in /An Extensible Dynamically-Typed Hierarchy of
 -- Exceptions/, Simon Marlow, 2006. Use extensible messages to the
--- 'handleMessage' handler.
+-- 'onMessage' handler.
 --
 -- User-extensible messages must be a member of this class.
 --
@@ -401,9 +375,8 @@ fromMessage (SomeMessage m) = cast m
 
 -- | 'LayoutMessages' are core messages that all layouts (especially stateful
 -- layouts) should consider handling.
-data LayoutMessages = Hide              -- ^ sent when a layout becomes non-visible
+data LayoutMessages = Hide  -- ^ sent when a layout becomes non-visible
     deriving Eq
-
 instance Message LayoutMessages
 
 -- | These book-keeping messages allow layouts such as Workspaces to keep
@@ -412,21 +385,27 @@ instance Message LayoutMessages
 data WindowMessages a = WindowCreated a             | WindowDestroyed a
                       | SeatCreated SeatHandle      | SeatDestroyed SeatHandle
                       | OutputCreated OutputHandle  | OutputDestroyed OutputHandle
-
 instance (Typeable a) => Message (WindowMessages a)
 
 
 -- | Throw a message to the current 'LayoutClass' possibly modifying how we
 -- layout the windows.
 -- XXX force a ManageDirty?
-sendMessage :: Message a => a -> Crossing ()
-sendMessage a = do
-    liftIO $ putStrLn $ "SendMessage"
-    st <- get
-    layout' <- handleMessage st.currLayout (SomeMessage a)
+sendMessage :: Message m => m -> SeatedT Crossing ()
+sendMessage m = do
+    st <- liftCrossing $ get
+    layout' <- onMessage st.currLayout (SomeMessage m)
     case layout' of
-        Just l' -> (put st{currLayout=l'}) *>
-                   (liftIO $ putStrLn (description l'))
+        Just l' -> (liftCrossing $ modify (\st' -> st'{currLayout=l'}))
+        Nothing -> pure ()
+    pure ()
+
+broadcastMessage :: Message m => m -> Crossing ()
+broadcastMessage m = do
+    st <- get
+    layout' <- onBroadcast st.currLayout (SomeMessage m)
+    case layout' of
+        Just l' -> (liftCrossing $ modify (\st' -> st'{currLayout=l'}))
         Nothing -> pure ()
     pure ()
 
@@ -434,7 +413,7 @@ sendMessage a = do
 -- =========
 
 -- | Entry point for the window manager.
-crossing :: (LayoutClass l WindowHandle) => CrossingConfig l -> IO ()
+crossing :: (LayoutClass l Crossing WindowHandle) => CrossingConfig l -> IO ()
 crossing config
     = do Just display <- wlDisplayConnect -- TODO: This should print an
                                           -- error message.
@@ -463,16 +442,16 @@ crossing config
         do e <- liftIO $ next_event display
            case e of
              Nothing -> pure ()
-             Just e' -> do liftIO $ putStrLn $ "====" ++ (show e')
-                           requests <- fromMaybeM (unhandledEvent e')
+             Just e' -> do liftIO $ putStrLn $ "Recieved Message: " ++ (show e')
+                           requests <- fromMaybeM unhandledEvent
                                                   (onRiverEvent e')
                            _ <- liftIO $ mapM (sendRequest display) requests
                            eventLoop display
     onRiverEvent =      cacheRiverState
                    <||> manageAndRender
                    <||> handleBinding
-    unhandledEvent e
-        = do liftIO $ putStrLn $ "unhandled event: " ++ (show e)
+    unhandledEvent
+        = do liftIO $ putStrLn $ "unhandled."
              pure []
 
 (<||>) ::    (Event -> Crossing (Maybe [Request]))
@@ -493,41 +472,41 @@ shell cmd = liftIO $ do _ <- P.createProcess $ P.shell cmd
 -- focus
 -- -----
 
-withFocused :: (WindowHandle -> Crossing ()) -> SeatHandle -> Crossing ()
-withFocused f s = do
-    st <- get
-    let mw = (M.lookup s st.seats >>= (.focused))
-    whenJust mw $ \w -> f w
+withFocused :: (WindowHandle -> Crossing ()) -> SeatedT Crossing ()
+withFocused f = whenJustM (focusedWindow) $ \w -> lift $ f w
 
 -- | Set the focused window for a seat
-focusWindow :: SeatHandle -> WindowHandle -> Crossing ()
-focusWindow s w = do st <- get
-                     put st{seats=M.adjust (\seat -> seat{focused=Just w}) s st.seats}
-                     liftIO $ _river_window_v1_focus_window s w
+focusWindow :: WindowHandle -> SeatedT Crossing ()
+focusWindow w = do
+    st <- lift $ get
+    s <- getSeat
+    lift $ put st{seats=M.adjust (\seat -> seat{focused=Just w}) s st.seats}
+    lift $ liftIO $ _river_window_v1_focus_window s w
 
 -- | Focus the next window in the window list.
 -- Note that this uses the window managers internal list of windows.
 -- This is a fairly arbitrary ordering--it doesn't take into account outputs,
 -- and includes windows that are hidden etc.
-focusNext :: SeatHandle -> Crossing ()
-focusNext s = do st <- get
-                 focusNextInList (M.keys st.windows) s
+focusNext :: SeatedT Crossing ()
+focusNext = do st <- lift get
+               focusNextInList (M.keys st.windows)
 
 -- | Focus the previous window in the window list.
-focusPrev :: SeatHandle -> Crossing ()
-focusPrev s = do st <- get
-                 focusNextInList (reverse $ M.keys st.windows) s
+focusPrev :: SeatedT Crossing ()
+focusPrev = do st <- lift get
+               focusNextInList (reverse $ M.keys st.windows)
 
-focusNextInList :: [WindowHandle] -> SeatHandle -> Crossing ()
-focusNextInList ws s = do
-    mfw <- focusedWindow s
+focusNextInList :: [WindowHandle] -> SeatedT Crossing ()
+focusNextInList ws = do
+    mfw <- focusedWindow
     let mw = (mfw >>= (flip nextItem ws))
                <|> listToMaybe ws
-    whenJust mw $ \w -> focusWindow s w
+    whenJust mw $ \w -> focusWindow w
 
-focusedWindow :: SeatHandle -> Crossing (Maybe WindowHandle)
-focusedWindow s = do
-    st <- get
+focusedWindow :: SeatedT Crossing (Maybe WindowHandle)
+focusedWindow = do
+    st <- lift get
+    s <- getSeat
     pure $ M.lookup s st.seats >>= (.focused)
 
 
@@ -556,22 +535,6 @@ toggleInformFullscreen w = void $ runMaybeT $
         (lift $ informNotFullscreen w)
         (lift $ informFullscreen w)
 
--- TODO HACK: These methods depend on knowning the current seat. This is only known
--- in the context of a binding being triggered. Perhaps this can be added
--- into the monadic context for handleMessage. This would disallow sendMessage
--- from being called outside of a binding--something needed by e.g. the Hide
--- message.
-
--- | Get the 'current' seat. For now, this is hacked to use the the first seat.
--- See the TODO in the README.
-currentSeat' :: Crossing (Maybe SeatHandle)
-currentSeat' = ((listToMaybe . M.keys . (.seats)) <$> get)
-
--- | Get the currently focused window.
-focusedWindow' :: Crossing (Maybe WindowHandle)
-focusedWindow' = runMaybeT (MaybeT currentSeat' >>= (MaybeT . focusedWindow))
-
-
 -- Utilities
 -- =========
 
@@ -584,4 +547,14 @@ nextItem a lst@(x:xs) = lookup a (zip lst (xs ++ [x]))
 getWindow :: WindowHandle -> MaybeT Crossing Window
 getWindow h = do st <- lift get
                  MaybeT $ pure $ M.lookup h st.windows
+
+-- | Get the "first" seat. This is kinda arbitrary, but can be used when
+-- there's no good way to chose a seat.
+firstSeat :: Crossing (Maybe SeatHandle)
+firstSeat = ((listToMaybe . M.keys . (.seats)) <$> get)
+
+-- | Get the currently focused window.
+firstSeatFocused :: Crossing (Maybe WindowHandle)
+firstSeatFocused = runMaybeT $
+    MaybeT firstSeat >>= (MaybeT . (focusedWindow.runSeated))
 

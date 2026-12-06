@@ -23,31 +23,34 @@ instance Message IncMasterN
 
 -- | The builtin tiling mode of XMonad. Supports 'Shrink', 'Expand' and
 -- 'IncMasterN'.
-data Tall a = Tall { tallNMaster :: !Int               -- ^ The default number of windows in the master pane (default: 1)
-                   , tallRatioIncrement :: !Rational   -- ^ Percent of screen to increment by when resizing panes (default: 3/100)
-                   , tallRatio :: !Rational            -- ^ Default proportion of screen occupied by master pane (default: 1/2)
-                   }
-                deriving (Show, Read)
-                        -- TODO should be capped [0..1] ..
+data Tall x a =
+    Tall { tallNMaster :: !Int               -- ^ The default number of windows in the master pane (default: 1)
+         , tallRatioIncrement :: !Rational   -- ^ Percent of screen to increment by when resizing panes (default: 3/100)
+         , tallRatio :: !Rational            -- ^ Default proportion of screen occupied by master pane (default: 1/2)
+                                             -- TODO: should be capped [0..1] ..
+         }
+      deriving (Show, Read)
 
 -- a nice pure layout, lots of properties for the layout, and its messages, in Properties.hs
-instance LayoutClass Tall a where
-    pureLayout (Tall nmaster _ frac) r ws
-        | frac == 0 = drop nmaster layout
-        | frac == 1 = take nmaster layout
-        | otherwise = layout
+instance Monad x => LayoutClass Tall x a where
+    description _ = "Tall"
+
+    doLayout (Tall nmaster _ frac) r ws
+        | frac == 0 = pure $ (drop nmaster layout, Nothing)
+        | frac == 1 = pure $ (take nmaster layout, Nothing)
+        | otherwise = pure $ (layout,              Nothing)
       where rs = tile frac r nmaster (length ws)
             layout = zip ws rs
 
-    pureMessage (Tall nmaster delta frac) m =
-            msum [fmap resize     (fromMessage m)
-                 ,fmap incmastern (fromMessage m)]
-
+    onMessage (Tall nmaster delta frac) m =
+        pure $ msum [ fmap resize     (fromMessage m)
+                    , fmap incmastern (fromMessage m)
+                    ]
       where resize Shrink             = Tall nmaster delta (max 0 $ frac-delta)
             resize Expand             = Tall nmaster delta (min 1 $ frac+delta)
             incmastern (IncMasterN d) = Tall (max 0 (nmaster+d)) delta frac
 
-    description _ = "Tall"
+    onBroadcast _ _ = pure Nothing
 
 -- | Compute the positions for windows using the default two-pane tiling
 -- algorithm.

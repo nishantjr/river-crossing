@@ -5,6 +5,7 @@ module Crossing.Layout.Choose
 import           Crossing.River
 
 import           Control.Monad
+import           Control.Monad.Trans
 import           Data.Maybe
 
 
@@ -48,12 +49,12 @@ newtype JumpToLayout = JumpToLayout String
 instance Message JumpToLayout
 
 -- | The layout choice combinator
-(|||) :: l a -> r a -> Choose l r a
+(|||) :: l x a -> r x a -> Choose l r x a
 (|||) = Choose CL
 infixr 5 |||
 
 -- | A layout that allows users to switch between various layout options.
-data Choose l r a = Choose CLR (l a) (r a) deriving (Read, Show)
+data Choose l r x a = Choose CLR (l x a) (r x a) deriving (Read, Show)
 
 -- | Choose the current sub-layout (left or right) in 'Choose'.
 data CLR = CL | CR deriving (Read, Show, Eq)
@@ -61,18 +62,20 @@ data CLR = CL | CR deriving (Read, Show, Eq)
 data NextNoWrap = NextNoWrap deriving (Eq, Show)
 instance Message NextNoWrap
 
--- | A small wrapper around handleMessage, as it is tedious to write
+-- | A small wrapper around onMessage, as it is tedious to write
 -- SomeMessage repeatedly.
-handle :: (LayoutClass l a, Message m) => l a -> m -> Crossing (Maybe (l a))
-handle l m = handleMessage l (SomeMessage m)
+handle :: (LayoutClass l x a, Message m, Monad x) =>
+    l x a -> m -> SeatedT x (Maybe (l x a))
+handle l m = onMessage l (SomeMessage m)
 
 -- | A smart constructor that takes some potential modifications, returns a
 -- new structure if any fields have changed, and performs any necessary cleanup
 -- on newly non-visible layouts.
-choose :: (LayoutClass l a, LayoutClass r a)
-       => Choose l r a -> CLR -> Maybe (l a) -> Maybe (r a) -> Crossing (Maybe (Choose l r a))
+choose :: (LayoutClass l x a, LayoutClass r x a, Monad x)
+       => Choose l r x a -> CLR -> Maybe (l x a) -> Maybe (r x a)
+            -> x (Maybe (Choose l r x a))
 choose (Choose d _ _) d' Nothing Nothing | d == d' = return Nothing
-choose (Choose d l r) d' ml      mr = f lr
+choose (Choose d l r) d' ml mr = f lr
  where
     (l', r') = (fromMaybe l ml, fromMaybe r mr)
     lr       = case (d, d') of
@@ -80,9 +83,14 @@ choose (Choose d l r) d' ml      mr = f lr
                     (CR, CL) -> (return l', hide r'  )
                     (_ , _ ) -> (return l', return r')
     f (x,y)  = Just <$> liftM2 (Choose d') x y
-    hide x   = fromMaybe x <$> handle x Hide
+    hide x   = fromMaybe x <$> onBroadcast x (SomeMessage Hide)
 
-instance (LayoutClass l a, LayoutClass r a) => LayoutClass (Choose l r) a where
+instance (Monad x, LayoutClass l x a, LayoutClass r x a)
+        => LayoutClass (Choose l r) x a where
+
+    description (Choose CL l _) = description l
+    description (Choose CR _ r) = description r
+
     doLayout c@(Choose d l r) rect stack = do
         (rects, ml', mr') <- case d of
             CL -> do (rects, l') <- doLayout l rect stack
@@ -92,41 +100,44 @@ instance (LayoutClass l a, LayoutClass r a) => LayoutClass (Choose l r) a where
         c' <- choose c d ml' mr'
         pure (rects, c')
 
-
-    description (Choose CL l _) = description l
-    description (Choose CR _ r) = description r
-
-    handleMessage lr m | Just NextLayout <- fromMessage m = do
+    onMessage lr m | Just NextLayout <- fromMessage m = do
         mlr' <- handle lr NextNoWrap
         maybe (handle lr FirstLayout) (return . Just) mlr'
 
-    handleMessage c@(Choose d l r) m | Just NextNoWrap <- fromMessage m =
+    onMessage c@(Choose d l r) m | Just NextNoWrap <- fromMessage m =
         case d of
             CL -> do
                 ml <- handle l NextNoWrap
                 case ml of
-                    Just _  -> choose c CL ml Nothing
-                    Nothing -> choose c CR Nothing =<< handle r FirstLayout
+                    Just _  -> lift $ choose c CL ml Nothing
+                    Nothing -> lift . choose c CR Nothing =<< handle r FirstLayout
 
-            CR -> choose c CR Nothing =<< handle r NextNoWrap
+            CR -> lift . choose c CR Nothing =<< handle r NextNoWrap
 
-    handleMessage c@(Choose _ l _) m | Just FirstLayout <- fromMessage m =
-        flip (choose c CL) Nothing =<< handle l FirstLayout
+    onMessage c@(Choose _ l _) m | Just FirstLayout <- fromMessage m =
+        lift . flip (choose c CL) Nothing =<< handle l FirstLayout
 
-    handleMessage c@(Choose d l r) m | Just (JumpToLayout desc) <- fromMessage m = do
-        ml <- handleMessage l m
-        mr <- handleMessage r m
+    onMessage c@(Choose d l r) m | Just (JumpToLayout desc) <- fromMessage m = do
+        ml <- onMessage l m
+        mr <- onMessage r m
         let md | desc == description (fromMaybe l ml) = CL
                | desc == description (fromMaybe r mr) = CR
                | otherwise = d
-        choose c md ml mr
+        lift $ choose c md ml mr
 
-    handleMessage c@(Choose d l r) m = do
+    onMessage c@(Choose d l r) m = do
         ml' <- case d of
-                CL -> handleMessage l m
+                CL -> onMessage l m
                 CR -> return Nothing
         mr' <- case d of
                 CL -> return Nothing
-                CR -> handleMessage r m
-        choose c d ml' mr'
+                CR -> onMessage r m
+        lift $ choose c d ml' mr'
 
+    onBroadcast (Choose d l r) m = do
+        ml' <- onBroadcast l m
+        mr' <- onBroadcast r m
+        pure $ case (ml', mr') of
+                    (Nothing, Nothing) -> Nothing
+                    (_,       _)       -> Just $ Choose d (fromMaybe l ml')
+                                                          (fromMaybe r mr')

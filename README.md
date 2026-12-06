@@ -52,89 +52,55 @@ Our first goal is to get something we can use as a daily driver:
 Design Choices
 ==============
 
-### Why are layouts different from XMonad?
+### Why is Layout parametric over a Monad?
 
-Layouts in XMonad rely on the focused window as part of the layout.
-In Wayland multiple windows may be focused. This is not representable with
-the StackSet datastructure. We'd need to figure out some multi-holed zipper
-to make it work. Instead, we plan on using a simple list to represent the windows
-and Layouts that need to know which windows are focused can do so through the
-non-pure interface.
+This allows layouts to explicitly request the functionality they require
+through constraints.
+
+For example a "pure" layout works over an unconstrained Monad, allowing us
+to drop the `pureMessage` and `pureLayout` class methods;
+A layout that must perform IO may request it through the MonadIO constraint.
+We can even allow layout combinators to provide additional context that
+can be accessed even in deeply nested sub-layouts.
+
+Another reason at the back of my mind, is that this will allow sharing
+layouts between a River-based window manager and a full Wayland compositor,
+or perhaps even a X window manager (though this is not something I'm
+interested in). Explicitly documenting what context is used by a layout
+through constraints will make this easier.
+
+### Why don't we re-use `StackSet`?
+
+The StackSet data type forces a dependency for all layouts on knowing the
+focused window. In Wayland, there may be multiple seats and therefore
+multiple focuses. So, it doesn't really make sense to talk about *the* focused
+window except in the context of an action initiated by a binding. For this
+we provide the `SeatedT`.
+
+It also seems that layouts that arrange windows differently depending on the
+focused window are the exception rather than the rule.
+These exceptions may implement some kind of focus tracking, or treat one seat
+as special if they need to. This decision however must be made explicitly
+by the layout, rather than by the core.
+
+This may seem to be pedantry---99% of the time we use a single seat desktop.
+But could this allow interesting new use cases?
+Maybe editing files in parallel while pair-programming?
 
 ### Why split Workspace/Floating out of the core interface?
 
-- Allows that part of the core API to evolve.
-- Does not lock us in to a particular paradigm for workspaces.
-
-
-Possible Directions
-===================
-
-These are some ideas that could be considered to improve our interface.
-Some of these are half-baked--the pupose of this list is partly to move things
-out of my mind so that I stop ruminating about them.
-
-
-Layout Contexts
----------------
-
-Since Layouts may be nested in others, outer layouts may provide context to
-inner ones. For example, the workspace or output name for that layout on
-which the layout is in. I'm not sure if this will make things more
-complicated than necessary though.
-
-
---------------------------- ----------------------------------------------------
-
-Layout                      Base monadic layout class. This only provides a
-                            list of windows to be arranged. It does not even
-                            provide a rectangle in which to do the layout.
-
-                            This would allow us to decide how different outputs
-                            are arranged---is there a single unified co-ordinate
-                            system, or can windows on one output extend into
-                            another?
-
-LayoutRectangle             Provides a rectangle in which to render the windows.
-                            This is close to the pure interface for XMonad.
-
-OutputContext               Provides the name of the output the layout is
-                            being rendered in, and various properties
-                            of the output.
-
-WorkspaceContext            Provides a list of workspaces available, the windows
-                            in each of them, and a current workspace.
-                            We split this from the OutputContext since we may
-                            have multiple Workspaces displayed on a single Output
-                            e.g. a tall monitor may be split into two.
-
-MasterContext               Provides a "master" window that the layout may treat
-                            specially. E.g. containers may have this follow
-                            the focused window for a particular seat etc,
-                            allowing us to emulate XMonad layouts such as Full
-                            and Zoom.
-
-SeatContext                 The Seat that triggered a particular message to
-                            be sent.
-
-LayerContext                Provides the "layer" in which the layout is being
-                            executed. This may allow different layouts for
-                            background, top-level, ... layers.
-                            This cannot be supported on River yet.
-
+This allows that part of the core API to evolve--for example, could we
+allow placing two independent workspaces on a tall or wide monitor?
+Windows that appear simultanously on two workspaces/outputs?
 
 
 --------------------------------------------------------------------------------
 
 
-Type families for stronger typed messages
-----------------------------------------
+Possible Tweaks
+===============
 
-This could allow us to use `sendMessage` only to layouts that accept them.
+- `sendMessage` could now return a value, since it is guaranteed to be
+  handled by a single layout. `broadcastMessage` is used when we want
+  multiple layouts to handle it.
 
-
-Other
------
-
-* Should `Layout`'s `doMessage` use MaybeT? Are `SomeMessage` and `SomeLayout`
-  idiomatic in modern Haskell?
