@@ -1,3 +1,21 @@
+
+XXX MonadStatefulLayout that allows updating state?
+XXX Audit giving credit for modules taken from XMonad
+XXX Separate Broadcast messages and non-broadcast into two different existential datatypes
+
+XXX Floating does not delete destroyed windows
+XXX Layout.Workspaces: Forward messages to non-focused workspaces if not handled.
+XXX Fix Layout.Workspaces. OutputDestroyed
+
+    handleBroadcast l m | Just (OutputDestroyed o) <- fromMessage @(WindowMessages a) m = pure $ Just $
+        l { outputs = B.delete o l.outputs
+          , seats = foldr M.delete l.seats (orphaned o)
+          , unassignedSeats = (orphaned o) ++ l.unassignedSeats
+            -- XXX These should be assigned to some existing output if available.
+          }
+      where
+        orphaned o = [s | (s, oi') <- M.toList l.seats, o == oi'.handle]
+
 River Crossing, or Crossing for short, is a Window Manager for the River Wayland
 compositor inspired by XMonad. We do not aim for XMonad configurations to run on
 Crossing---the protocols and architecture are just too different. For example,
