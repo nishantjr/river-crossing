@@ -5,7 +5,9 @@ XXX Separate Broadcast messages and non-broadcast into two different existential
 
 XXX Floating does not delete destroyed windows
 XXX Layout.Workspaces: Forward messages to non-focused workspaces if not handled.
-XXX Fix Layout.Workspaces. OutputDestroyed
+XXX Layout.Workspaces: Remember focused window per seat/workspace
+XXX Layout.Workspaces. OutputDestroyed is broken--does not unassign seats correctly
+
 
     handleBroadcast l m | Just (OutputDestroyed o) <- fromMessage @(WindowMessages a) m = pure $ Just $
         l { outputs = B.delete o l.outputs
