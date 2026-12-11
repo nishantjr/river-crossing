@@ -1,5 +1,5 @@
 module Crossing.Layout.Choose
-    ( Choose(..), (|||), CLR(..), ChangeLayout(..), JumpToLayout(..),
+    ( Choose(..), (|||), CLR(..), ChangeLayout(..),
   ) where
 
 import           Crossing.River
@@ -14,39 +14,19 @@ import           Data.Maybe
 -- Layouts that transition between other layouts
 
 -- | Messages to change the current layout.  Also see 'JumpToLayout'.
-data ChangeLayout = FirstLayout | NextLayout deriving (Eq, Show)
+data ChangeLayout =
+      FirstLayout | NextLayout | NextNoWrap
+    | JumpToLayout String
+      -- ^ A message to jump to a particular layout, specified by its description
+      -- string. For example, if you want to jump directly to the 'Full' layout
+      -- you can do
+      --
+      -- > sendMessage $ JumpToLayout "Full"
+
+    deriving (Eq, Show)
 
 instance Message ChangeLayout
 
--- | A message to jump to a particular layout, specified by its
--- description string.
---
--- The argument given to a 'JumpToLayout' message should be the
--- @description@ of the layout to be selected.  If you use
--- "XMonad.Hooks.DynamicLog" from @xmonad-contrib@, this is the name of
--- the layout displayed in your status bar.  Alternatively, you can use
--- GHCi to determine the proper name to use.  For example:
---
--- > $ ghci
--- > GHCi, version 6.8.2: http://www.haskell.org/ghc/  :? for help
--- > Loading package base ... linking ... done.
--- > :set prompt "> "    -- don't show loaded module names
--- > > :m +XMonad.Core   -- load the xmonad core
--- > > :m +XMonad.Layout.Grid  -- load whatever module you want to use
--- > > description Grid  -- find out what it's called
--- > "Grid"
---
--- As yet another (possibly easier) alternative, you can use the
--- "XMonad.Layout.Renamed" module (also in @xmonad-contrib@) to give
--- custom names to your layouts, and use those.
---
--- For example, if you want to jump directly to the 'Full' layout you
--- can do
---
--- > , ((modm .|. controlMask, xK_f), sendMessage $ JumpToLayout "Full")
---
-newtype JumpToLayout = JumpToLayout String
-instance Message JumpToLayout
 
 -- | The layout choice combinator
 (|||) :: l x a -> r x a -> Choose l r x a
@@ -58,9 +38,6 @@ data Choose l r x a = Choose CLR (l x a) (r x a) deriving (Read, Show)
 
 -- | Choose the current sub-layout (left or right) in 'Choose'.
 data CLR = CL | CR deriving (Read, Show, Eq)
-
-data NextNoWrap = NextNoWrap deriving (Eq, Show)
-instance Message NextNoWrap
 
 -- | A small wrapper around onMessage, as it is tedious to write
 -- SomeMessage repeatedly.
