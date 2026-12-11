@@ -284,12 +284,14 @@ cacheRiverState _ = pure Nothing
 -- Layouts
 -- =======
 
-newtype SeatedT (x :: Type -> Type) a = Seated { runSeated :: SeatHandle -> x a }
+-- | Some operations, such as send message have a seat available to them.
+-- This is represented by the SeatedT monad tranformer.
+newtype SeatedT (x :: Type -> Type) a = SeatedT { runSeated :: SeatHandle -> x a }
     deriving (Functor, Applicative, Monad) via (ReaderT SeatHandle x)
 deriving via (ReaderT SeatHandle) instance MonadTrans SeatedT
 
 getSeat :: Monad x => SeatedT x SeatHandle
-getSeat = Seated (\s -> pure s)
+getSeat = SeatedT (\s -> pure s)
 
 
 -- | Implementations of the Layout class define how windows are arranged,
