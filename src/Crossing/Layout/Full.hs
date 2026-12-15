@@ -17,13 +17,15 @@ data Full x a = Full (Maybe a) deriving (Show, Read)
 instance MonadCrossing x => LayoutClass Full x WindowHandle where
     description _ = "Full"
 
-    doLayout (Full a) r ws = do
+    doLayout r ws = getLayout >>= \(Full a) -> do
         focused <- liftCrossing firstSeatFocused
         let fullWin = (inWs focused) <|> (inWs a)
+        putLayout (Full fullWin)
         case fullWin of
-            Just f  -> pure ([(f, r)], Just (Full $ Just f))
-            _       -> pure ([],       Just (Full Nothing))
+            Just f  -> pure ([(f, r)])
+            _       -> pure ([])
       where
           inWs = find (flip elem ws)
 
-    onBroadcast _ _ = pure Nothing
+    onMessage _ _ = unhandled
+    onBroadcast _ = pure ()

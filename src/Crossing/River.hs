@@ -7,7 +7,12 @@ module Crossing.River (
 
     , Dimensions(..), Position(..), Rectangle(..)
 
-    , Layout, LayoutClass(..)
+    , Layout, LayoutClass(..), LayoutT(..), Outcome(..)
+    , getLayout, putLayout, modifyLayout, unhandled
+    , hoistLayoutT, liftLayout
+    , optionally, guardJust
+    , zoom, toAll, toFirst
+
     , Message, SomeMessage(..), LayoutMessages(..), fromMessage, sendMessage
     , WindowMessages(..)
 
@@ -33,18 +38,21 @@ import           Prelude hiding (mod)
 import           Crossing.Protocol
 import           Crossing.XKB
 
-import           Control.Applicative ((<|>))
-import           Control.Monad (forM_, void, when)
+import           Control.Applicative
+import           Control.Monad (ap, forM_, void, when)
 import           Control.Monad.State
 import           Control.Monad.Trans.Maybe (MaybeT(..), runMaybeT)
 import           Control.Monad.Extra (fromMaybeM, whenJust, whenJustM, ifM)
 import           Control.Monad.Trans.Reader (ask, runReaderT, ReaderT(..))
+import           Data.Foldable (toList)
 import           Data.Int (Int32)
 import qualified Data.List as L
 import           Data.List ((\\))
 import           Data.Map (Map)
 import qualified Data.Map as M
 import           Data.Maybe (isNothing, fromMaybe, listToMaybe, mapMaybe)
+import           Data.Monoid (Any(..))
+import           Data.Traversable (for, mapAccumL)
 import           Data.Typeable
 import           Data.Word
 import qualified System.Process as P
@@ -167,10 +175,9 @@ doLayoutAndUpdate = do
     -- We do not assign a rectangle. The outer layout will pick that up from
     -- the outputs. See Crossing.Layout.Workspaces for an example.
     let rect = (Rectangle 0 0 0 0)
-    (winRects, newLayout)
-        <- doLayout st.currLayout rect (M.keys st.windows)
-    whenJust newLayout $ \l' -> put st{currLayout=l'}
-    pure winRects
+    outcome <- (doLayout rect (M.keys st.windows)).runLayoutT st.currLayout
+    whenChanged outcome $ \l' -> modify $ \st' -> st'{currLayout=l'}
+    pure $ unwrap outcome
 
 manageAndRender :: Event -> Crossing (Maybe [Request])
 manageAndRender (WMManageStart wm) = do
@@ -280,6 +287,108 @@ cacheRiverState _ = pure Nothing
 -- Layouts
 -- =======
 
+-- | Layout operations may update its current state. We allow indicting that no
+-- change has happened by returning Nothing. This may allow optimizations.
+-- This is not unlike (StateT (MaybeT ...) ...).
+--
+newtype LayoutT s x a = LayoutT { runLayoutT :: s -> x (Outcome s a) }
+data Outcome s a = Unchanged a | Changed a s
+    deriving Functor
+
+unwrap :: Outcome s a -> a
+unwrap (Unchanged a) = a
+unwrap (Changed a _) = a
+
+whenChanged :: Monad m => Outcome s a -> (s -> m ()) -> m ()
+whenChanged (Unchanged _) _ = pure ()
+whenChanged (Changed _ s) f = f s
+
+instance Functor x => Functor (LayoutT s x) where
+    fmap f (LayoutT g) = LayoutT $ \s -> fmap (\case
+        Unchanged a  -> Unchanged (f a)
+        Changed a s' -> Changed (f a) s') (g s)
+
+instance Monad m => Applicative (LayoutT s m) where
+    pure a = LayoutT $ \_ -> pure (Unchanged a)
+    (<*>) = ap
+
+instance Monad m => Monad (LayoutT s m) where
+    LayoutT m >>= f = LayoutT $ \s -> m s >>= \case
+        Unchanged a -> (f a).runLayoutT s
+        Changed a s1 -> (f a).runLayoutT s1 >>= \case
+            Unchanged b  -> pure (Changed b s1)
+            Changed b s2 -> pure (Changed b s2)
+
+instance MonadTrans (LayoutT s) where
+    lift m = LayoutT . const $  m >>= pure . Unchanged
+
+instance Monad x => Alternative (LayoutT s (MaybeT x)) where
+    empty = lift empty
+    LayoutT a <|> LayoutT b = LayoutT $ \s -> a s <|> b s
+
+
+getLayout :: Monad x => LayoutT s x s
+getLayout = LayoutT $ \s -> pure (Unchanged s)
+
+putLayout :: Monad x => s -> LayoutT s x ()
+putLayout s = LayoutT $ \_ -> pure (Changed () s)
+
+modifyLayout :: Monad x => (s -> s) -> LayoutT s x ()
+modifyLayout f = fmap f getLayout >>= putLayout
+
+unhandled :: Monad x => LayoutT s (MaybeT x) a
+unhandled = lift empty
+
+hoistLayoutT :: (forall b. m b -> n b) -> LayoutT s m a -> LayoutT s n a
+hoistLayoutT nt (LayoutT f) = LayoutT $ \s -> nt (f s)
+
+liftLayout :: Monad m => LayoutT s m a -> LayoutT s (MaybeT m) a
+liftLayout = hoistLayoutT lift
+
+optionally :: Alternative f => f () -> f ()
+optionally act = act <|> pure ()
+
+guardJust :: Alternative f => Maybe a -> f a
+guardJust = maybe empty pure
+
+-- c = context; p = plug
+zoom :: Functor m => (c -> p) -> (p -> c -> c) -> LayoutT p m a -> LayoutT c m a
+zoom heat cool (LayoutT f) = LayoutT $ \c -> fmap (\case
+    Unchanged a -> Unchanged a
+    Changed a p' -> Changed a (cool p' c)) (f (heat c))
+
+toAll :: (Traversable t, Monad m, Monoid r)
+      => LayoutT c m r -> LayoutT (t c) m r
+toAll act = LayoutT $ \ts -> do
+    steps <- for ts $ \c -> step c <$> act.runLayoutT c
+    let r       = foldMap (\(_, r', _) -> r') steps
+        changed = getAny (foldMap (\(_, _, ch) -> ch) steps)
+    pure $ if changed
+        then Changed   r (fmap (\(c', _, _) -> c') steps)
+        else Unchanged r
+  where
+    step c (Unchanged r) = (c , r, Any False)
+    step _ (Changed r c') = (c', r, Any True)
+
+-- | Every element of a container paired with a function that puts a new
+-- value back in its place.
+holes :: Traversable t => t a -> [(a, a -> t a)]
+holes ts = [ (x, \y -> fmap (\(j, z) -> if j == i then y else z) indexed)
+           | (i, x) <- toList indexed ]
+  where indexed = snd (mapAccumL (\i x -> (i + 1, (i :: Int, x))) 0 ts)
+
+-- | Try the action on each of the given sub-states in order. The first one
+-- that handles it wins, and only that one is updated. Unhandled if none do.
+toFirstOf :: Monad m
+          => (p -> [(c, c -> p)])
+          -> LayoutT c (MaybeT m) () -> LayoutT p (MaybeT m) ()
+toFirstOf sub act = LayoutT $ \p -> asum
+    [ (.runLayoutT) (zoom (const c) (\c' _ -> plug c') act) p | (c, plug) <- sub p ]
+
+toFirst :: (Traversable t, Monad m)
+        => LayoutT c (MaybeT m) () -> LayoutT (t c) (MaybeT m) ()
+toFirst = toFirstOf holes
+
 -- | Implementations of the Layout class define how windows are arranged,
 -- via 'doLayout'. Layouts may handle "messages" sent to them. These messages
 -- allow a layout to update its state in response to user interaction or other
@@ -305,26 +414,31 @@ class (Show (l x a), Typeable l, Monad x) => LayoutClass l x a    where
     description :: l x a -> String
 
     -- | Arrange the windows withing the layout.
-    doLayout  :: l x a -> Rectangle -> [a] -> x ([(a, Rectangle)], Maybe (l x a))
+    doLayout  :: Rectangle -> [a] -> LayoutT (l x a) x [(a, Rectangle)]
 
     -- | Handle a message. Returns Nothing if the message was not handled.
-    -- Otherwise, returns the updated, possibly unchanged, Layout.
     --
-    -- In the case of combinators, the message may be propated serialy through
-    -- each of its sublayouts. Generally, it would propagate to sub-layouts
-    -- first along the "focused" path, then to other visible ones, and
-    -- finally to non-visible ones. Propagation stops once some layout has
-    -- handled the message.
+    -- In the case of combinators, the message may be propated serially through
+    -- each of its sublayouts.
+    -- There are a few choices layout combinators have available to them:
     --
-    -- A combinator may decide the "focused" path by looking for the sublayout
-    -- that manages the focused window for the seat provided as an argument.
-    onMessage :: l x a -> SomeMessage -> SeatHandle -> x (Maybe (l x a))
-    onMessage l m _ = onBroadcast l m
+    -- - forward it to only the focused sublayout for the seat
+    --   (as in Choose and Workspace (emulating the behaviour of XMonad's
+    --   sendMessage/StackSet))
+    -- - forward it to all visible sublayouts (as clones of XMonad's Combo/ComboP would)
+    -- - forward to sub-layouts first along the "focused" path,
+    --   then to other visible ones.  A combinator may decide the "focused"
+    --   path by looking for the sublayout that manages the focused window
+    --   for the seat provided.
+    --
+    -- In the future, we should provide a sensible rule of thumb for this
+    -- choice.
+    onMessage :: SeatHandle -> SomeMessage -> LayoutT (l x a) (MaybeT x) ()
 
     -- | Handle a message and, in the case of combinators broadcast to all
-    -- sublayouts. Returns Nothing if the message was not handled.
-    -- Otherwise, returns the updated, possibly unchanged, Layout.
-    onBroadcast:: l x a -> SomeMessage -> x (Maybe (l x a))
+    -- sublayouts. These may be initiated outside of a seat interaction,
+    -- e.g. a window is closed, output is removed etc.
+    onBroadcast::              SomeMessage -> LayoutT (l x a) x          ()
 
 
 -- | An existential type that can hold any object that is in 'Read'
@@ -332,10 +446,18 @@ class (Show (l x a), Typeable l, Monad x) => LayoutClass l x a    where
 data Layout x a = forall l. (LayoutClass l x a) => Layout (l x a)
 
 instance Monad x => LayoutClass Layout x WindowHandle where
-    description (Layout l)   = description l
-    doLayout (Layout l) r s  = fmap (fmap Layout) `fmap` doLayout l r s
-    onMessage (Layout l) m seat = fmap (fmap Layout) (onMessage l m seat)
-    onBroadcast (Layout l) = fmap (fmap Layout) . onBroadcast l
+    description (Layout l) = description l
+    doLayout r ws          = withLayout (doLayout r ws)
+    onMessage sh m         = withLayout (onMessage sh m)
+    onBroadcast m          = withLayout (onBroadcast m)
+
+withLayout :: Monad m
+  => (forall l. LayoutClass l x a => LayoutT (l x a) m r) -> LayoutT (Layout x a) m r
+withLayout act = LayoutT $ \(Layout l) ->
+    fmap repack (act.runLayoutT l)
+  where
+    repack (Unchanged r)  = Unchanged r
+    repack (Changed r l') = Changed r (Layout l')
 
 instance Show (Layout x a) where
     show (Layout l) = show l
@@ -378,23 +500,27 @@ instance (Typeable a) => Message (WindowMessages a)
 -- | Throw a message to the current 'LayoutClass' possibly modifying how we
 -- layout the windows.
 -- XXX force a ManageDirty?
+-- We currently don't need to force a refresh, because River assumes we're
+-- dirty after most events that trigger stuff.
 sendMessage :: Message m => m -> SeatHandle -> Crossing ()
-sendMessage m seat = do
+sendMessage m sh = do
     st <- liftCrossing $ get
-    layout' <- onMessage st.currLayout (SomeMessage m) seat
+    layout' <- runMaybeT $ (onMessage sh $ SomeMessage m).runLayoutT st.currLayout
     case layout' of
-        Just l' -> (liftCrossing $ modify (\st' -> st'{currLayout=l'}))
-        Nothing -> pure ()
-    pure ()
+        Just (Changed () l') -> liftCrossing $ modify (\st' -> st'{currLayout=l'})
+        _ -> pure ()
 
 broadcastMessage :: Message m => m -> Crossing ()
 broadcastMessage m = do
     st <- get
-    layout' <- onBroadcast st.currLayout (SomeMessage m)
-    case layout' of
-        Just l' -> (liftCrossing $ modify (\st' -> st'{currLayout=l'}))
-        Nothing -> pure ()
+    outcome <- (onBroadcast $ SomeMessage m).runLayoutT st.currLayout
+    case outcome of
+        Changed _ l' -> (liftCrossing $ modify (\st' -> st'{currLayout=l'}))
+        Unchanged _ -> pure ()
     pure ()
+    -- We currently don't need to force a refresh, because River assumes we're
+    -- dirty after most events that trigger stuff.
+
 
 -- Main Loop
 -- =========

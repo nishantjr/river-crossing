@@ -10,7 +10,7 @@ import           Crossing.River
 import           Crossing.Layout.Mirror
 
 import           Control.Arrow ((***))
-import           Control.Monad
+import           Control.Applicative
 
 -- | Change the size of the master pane.
 data Resize     = Shrink | Expand
@@ -24,10 +24,10 @@ instance Message IncMasterN
 -- | The builtin tiling mode of XMonad. Supports 'Shrink', 'Expand' and
 -- 'IncMasterN'.
 data Tall x a =
-    Tall { tallNMaster :: !Int               -- ^ The default number of windows in the master pane (default: 1)
-         , tallRatioIncrement :: !Rational   -- ^ Percent of screen to increment by when resizing panes (default: 3/100)
-         , tallRatio :: !Rational            -- ^ Default proportion of screen occupied by master pane (default: 1/2)
-                                             -- TODO: should be capped [0..1] ..
+    Tall { nMaster :: !Int       -- ^ The default number of windows in the master pane (default: 1)
+         , ratio   :: !Rational  -- ^ Default proportion of screen occupied by master pane (default: 1/2)
+                                 -- TODO: should be capped [0..1]
+         , delta   :: !Rational  -- ^ Percent of screen to increment by when resizing panes (default: 3/100)
          }
       deriving (Show, Read)
 
@@ -35,20 +35,21 @@ data Tall x a =
 instance Monad x => LayoutClass Tall x a where
     description _ = "Tall"
 
-    doLayout (Tall nmaster _ frac) r ws
-        | frac == 0 = pure $ (drop nmaster layout, Nothing)
-        | frac == 1 = pure $ (take nmaster layout, Nothing)
-        | otherwise = pure $ (layout,              Nothing)
-      where rs = tile frac r nmaster (length ws)
-            layout = zip ws rs
+    doLayout r ws = getLayout >>= \cases
+      l | l.ratio == 0 -> pure $ drop l.nMaster (layout l)
+        | l.ratio == 1 -> pure $ take l.nMaster (layout l)
+        | otherwise -> pure (layout l)
+      where rs l = tile l.ratio r l.nMaster (length ws)
+            layout l = zip ws (rs l)
 
-    onMessage (Tall nmaster delta frac) m _ =
-        pure $ fmap resize (fromMessage m) `mplus` fmap incmastern (fromMessage m)
-      where resize Shrink             = Tall nmaster delta (max 0 $ frac-delta)
-            resize Expand             = Tall nmaster delta (min 1 $ frac+delta)
-            incmastern (IncMasterN d) = Tall (max 0 (nmaster+d)) delta frac
+    onMessage _ m =     asum (resize     <$> (fromMessage m))
+                    <|> asum (incmastern <$> (fromMessage m))
+      where
+        resize Shrink             = modifyLayout $ \l -> l { ratio = max 0 $ l.ratio- l.delta }
+        resize Expand             = modifyLayout $ \l -> l { ratio = min 1 $ l.ratio+ l.delta }
+        incmastern (IncMasterN d) = modifyLayout $ \l -> l { nMaster = max 0 $ l.nMaster + d }
 
-    onBroadcast _ _ = pure Nothing
+    onBroadcast _ = pure ()
 
 -- | Compute the positions for windows using the default two-pane tiling
 -- algorithm.
@@ -59,12 +60,12 @@ instance Monad x => LayoutClass Tall x a where
 tile
     :: Rational  -- ^ @frac@, what proportion of the screen to devote to the master area
     -> Rectangle -- ^ @r@, the rectangle representing the screen
-    -> Int       -- ^ @nmaster@, the number of windows in the master pane
+    -> Int       -- ^ @nMaster@, the number of windows in the master pane
     -> Int       -- ^ @n@, the total number of windows to tile
     -> [Rectangle]
-tile f r nmaster n = if n <= nmaster || nmaster == 0
+tile f r nMaster n = if n <= nMaster || nMaster == 0
     then splitVertically n r
-    else splitVertically nmaster r1 ++ splitVertically (n-nmaster) r2 -- two columns
+    else splitVertically nMaster r1 ++ splitVertically (n-nMaster) r2 -- two columns
   where (r1,r2) = splitHorizontallyBy f r
 
 --

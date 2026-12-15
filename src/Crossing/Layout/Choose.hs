@@ -4,8 +4,9 @@ module Crossing.Layout.Choose
 
 import           Crossing.River
 
-import           Control.Monad
-import           Data.Maybe
+import           Control.Applicative
+import           Control.Monad (guard)
+import           Control.Monad.Trans.Maybe
 
 
 ------------------------------------------------------------------------
@@ -14,7 +15,9 @@ import           Data.Maybe
 
 -- | Messages to change the current layout.  Also see 'JumpToLayout'.
 data ChangeLayout =
-      FirstLayout | NextLayout | NextNoWrap
+      FirstLayout
+    | NextNoWrap -- ^ Move rightwards without wrapping
+    | NextLayout -- ^ Move rightwards with wrapping.
     | JumpToLayout String
       -- ^ A message to jump to a particular layout, specified by its description
       -- string. For example, if you want to jump directly to the 'Full' layout
@@ -41,25 +44,28 @@ data CLR = CL | CR deriving (Read, Show, Eq)
 -- | A small wrapper around onMessage, as it is tedious to write
 -- SomeMessage repeatedly.
 handle :: (LayoutClass l x a, Message m, Monad x) =>
-    l x a -> m -> SeatHandle -> x (Maybe (l x a))
-handle l m seat = onMessage l (SomeMessage m) seat
+    SeatHandle -> m -> LayoutT (l x a) (MaybeT x) ()
+handle sh m = onMessage sh (SomeMessage m)
 
--- | A smart constructor that takes some potential modifications, returns a
--- new structure if any fields have changed, and performs any necessary cleanup
--- on newly non-visible layouts.
-choose :: (LayoutClass l x a, LayoutClass r x a, Monad x)
-       => Choose l r x a -> CLR -> Maybe (l x a) -> Maybe (r x a)
-            -> x (Maybe (Choose l r x a))
-choose (Choose d _ _) d' Nothing Nothing | d == d' = return Nothing
-choose (Choose d l r) d' ml mr = f lr
- where
-    (l', r') = (fromMaybe l ml, fromMaybe r mr)
-    lr       = case (d, d') of
-                    (CL, CR) -> (hide l'  , return r')
-                    (CR, CL) -> (return l', hide r'  )
-                    (_ , _ ) -> (return l', return r')
-    f (x,y)  = Just <$> liftM2 (Choose d') x y
-    hide x   = fromMaybe x <$> onBroadcast x (SomeMessage Hide)
+-- | Compare the original layout with the new one, and notify any newly hidden
+-- layouts.
+notifyHidden :: (LayoutClass l x w, LayoutClass r x w)
+             => LayoutT (Choose l r x w) (MaybeT x) a
+             -> LayoutT (Choose l r x w) (MaybeT x) a
+notifyHidden act = do
+    (Choose d _ _) <- getLayout
+    a <- act
+    (Choose d' _ _) <- getLayout
+    case (d, d') of
+        (CL, CR) -> left  (liftLayout $ onBroadcast $ SomeMessage Hide)
+        (CR, CL) -> right (liftLayout $ onBroadcast $ SomeMessage Hide)
+        _        -> pure ()
+    pure a
+
+left  :: Functor m => LayoutT (l x a) m q -> LayoutT (Choose l r x a) m q
+left  = zoom (\(Choose _ l _) -> l) (\l (Choose s _ r) -> Choose s l r)
+right :: Functor m => LayoutT (r x a) m q -> LayoutT (Choose l r x a) m q
+right = zoom (\(Choose _ _ r) -> r) (\r (Choose s l _) -> Choose s l r)
 
 instance (Monad x, LayoutClass l x a, LayoutClass r x a)
         => LayoutClass (Choose l r) x a where
@@ -67,53 +73,39 @@ instance (Monad x, LayoutClass l x a, LayoutClass r x a)
     description (Choose CL l _) = description l
     description (Choose CR _ r) = description r
 
-    doLayout c@(Choose d l r) rect stack = do
-        (rects, ml', mr') <- case d of
-            CL -> do (rects, l') <- doLayout l rect stack
-                     pure (rects, l', Nothing)
-            CR -> do (rects, r') <- doLayout r rect stack
-                     pure (rects, Nothing, r')
-        c' <- choose c d ml' mr'
-        pure (rects, c')
+    doLayout r ws = getLayout >>= \case
+        Choose CL _ _ -> left  (doLayout r ws)
+        Choose CR _ _ -> right (doLayout r ws)
 
-    onMessage lr m seat | Just NextLayout <- fromMessage m = do
-        mlr' <- handle lr NextNoWrap seat
-        maybe (handle lr FirstLayout seat) (return . Just) mlr'
+    onMessage sh m | Just NextLayout <- fromMessage m =
+            handle sh NextNoWrap
+        <|> handle sh FirstLayout
 
-    onMessage c@(Choose d l r) m seat | Just NextNoWrap <- fromMessage m =
-        case d of
-            CL -> do
-                ml <- handle l NextNoWrap seat
-                case ml of
-                    Just _  -> choose c CL ml Nothing
-                    Nothing -> choose c CR Nothing =<< handle r FirstLayout seat
+    onMessage sh m | Just NextNoWrap <- fromMessage m = notifyHidden $ getLayout >>= \case
+        (Choose CL _ _) -> (left  $ handle sh NextNoWrap)       -- try moving next in a nested layout.
+                       <|> (  setDir CR                         -- otherwise move to the right.
+                           >> (optionally $                     -- If it is nested
+                                right $ handle sh FirstLayout)  -- move to its first
+                           )
+        (Choose CR _ _) -> right $ handle sh NextNoWrap
 
-            CR -> choose c CR Nothing =<< handle r NextNoWrap seat
+    onMessage sh m | Just FirstLayout <- fromMessage m = notifyHidden $
+           (left $ optionally $ handle sh FirstLayout) >> setDir CL
 
-    onMessage c@(Choose _ l _) m seat | Just FirstLayout <- fromMessage m =
-        flip (choose c CL) Nothing =<< handle l FirstLayout seat
+    onMessage sh m | Just (JumpToLayout desc) <- fromMessage m = notifyHidden $
+         ((left  $ optionally (onMessage sh m) >> checkDesc desc) >> setDir CL)
+     <|> ((right $ optionally (onMessage sh m) >> checkDesc desc) >> setDir CR)
+      where
+        checkDesc desc = getLayout >>= \l' -> guard (description l' /= desc)
 
-    onMessage c@(Choose d l r) m seat | Just (JumpToLayout desc) <- fromMessage m = do
-        ml <- onMessage l m seat
-        mr <- onMessage r m seat
-        let md | desc == description (fromMaybe l ml) = CL
-               | desc == description (fromMaybe r mr) = CR
-               | otherwise = d
-        choose c md ml mr
+    onMessage m sh = getLayout >>= \case
+        Choose CL _ _ -> left (onMessage m sh)
+        Choose CR _ _ -> right (onMessage m sh)
 
-    onMessage c@(Choose d l r) m seat = do
-        ml' <- case d of
-                CL -> onMessage l m seat
-                CR -> return Nothing
-        mr' <- case d of
-                CL -> return Nothing
-                CR -> onMessage r m seat
-        choose c d ml' mr'
 
-    onBroadcast (Choose d l r) m = do
-        ml' <- onBroadcast l m
-        mr' <- onBroadcast r m
-        pure $ case (ml', mr') of
-                    (Nothing, Nothing) -> Nothing
-                    (_,       _)       -> Just $ Choose d (fromMaybe l ml')
-                                                          (fromMaybe r mr')
+    onBroadcast m = do
+        left $ onBroadcast m
+        right $ onBroadcast m
+
+setDir :: Monad m => CLR -> LayoutT (Choose l r x a) m ()
+setDir dir = modifyLayout (\(Choose _ l r) -> Choose dir l r)

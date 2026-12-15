@@ -46,29 +46,29 @@ instance (Ord a, Show a, Typeable a, Show (l x a), LayoutClass l x a, Monad x)
 
     description l = "Floating (" ++ description l.sublayout ++ ")"
 
-    doLayout l r ws = do
+    doLayout r ws = getLayout >>= \l -> do
         let (fRects, rest) = partitionMaybe (flip M.lookup l.floating) ws
-        (restRects, sublayout') <- doLayout l.sublayout r rest
-        pure ( fRects ++ restRects
-             , Floating <$> sublayout' <*> (Just l.floating)
-             )
+        restRects <- zoom' $ doLayout r rest
+        pure (fRects ++ restRects)
 
-    onMessage l m _ | Just (Float a r) <- fromMessage m = pure $ Just $
-        Floating l.sublayout (M.insert a r l.floating)
-    onMessage l m _ | Just (Sink a) <- fromMessage m = pure $ Just $
-        Floating l.sublayout (M.delete a l.floating)
+    onMessage _ m | Just (Float a r) <- fromMessage m = modifyLayout $ \l ->
+        l{ floating = M.insert a r l.floating }
 
-    onMessage l m seat | Just (ToggleFloat a r) <- fromMessage m =
-        if (M.member a l.floating) then onMessage l (SomeMessage $ Sink  a) seat
-                                   else onMessage l (SomeMessage $ Float a r) seat
+    onMessage _ m | Just (Sink a) <- fromMessage m = modifyLayout $ \l ->
+        l{ floating = M.delete a l.floating }
 
-    onMessage l m seat = runMaybeT $
-        Floating <$> (MaybeT $ onMessage l.sublayout m seat)
-                 <*> (pure l.floating)
+    onMessage sh m | Just (ToggleFloat a r) <- fromMessage m = getLayout >>= \l ->
+        if (M.member a l.floating)
+        then onMessage sh (SomeMessage $ Sink  a)
+        else onMessage sh (SomeMessage $ Float a r)
 
-    onBroadcast l m = runMaybeT $
-        Floating <$> (MaybeT $ onBroadcast l.sublayout m)
-                 <*> (pure l.floating)
+    onMessage sh m = zoom' $ onMessage sh m
+
+    onBroadcast m = zoom' $ onBroadcast m
+
+zoom' :: Functor m => LayoutT (l x a) m q -> LayoutT (Floating l x a) m q
+zoom' = zoom (.sublayout) (\s l  -> l{sublayout=s})
+
 
 partitionMaybe :: (a -> Maybe b) -> [a] -> ([(a, b)], [a])
 partitionMaybe f = loop
