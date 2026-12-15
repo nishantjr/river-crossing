@@ -1,9 +1,12 @@
 module Crossing.Layout.Full (full) where
 
-import           Crossing.River
-
 import           Control.Applicative
 import           Data.List (find)
+
+import           Crossing.Layout
+import           Crossing.River ( WindowHandle, firstSeatFocused
+                                , MonadCrossing, liftCrossing
+                                )
 
 -- | Simple fullscreen mode, tracking the focused window.
 -- This differs from XMonad's implementation in that tracking of the focused

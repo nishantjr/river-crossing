@@ -1,8 +1,8 @@
 module Crossing.Layout.Mirror (Mirror(..), mirrorRect)  where
 
-import           Crossing.River
-
 import           Control.Arrow (second)
+
+import           Crossing.Layout
 
 -- | Mirror a layout, compute its 90 degree rotated form.
 newtype Mirror l x a = Mirror { sublayout :: l x a } deriving (Show, Read)

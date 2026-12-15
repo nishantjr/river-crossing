@@ -2,7 +2,7 @@ module Crossing.Layout.Choose
     ( Choose(..), (|||), CLR(..), ChangeLayout(..),
   ) where
 
-import           Crossing.River
+import           Crossing.Layout
 
 import           Control.Applicative
 import           Control.Monad (guard)

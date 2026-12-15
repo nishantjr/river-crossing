@@ -14,8 +14,10 @@ import qualified Data.Map as M
 import           Data.Maybe
 import           Data.Typeable
 
+import           Crossing.Layout
 import           Crossing.River hiding (CrossingConfig(..), CrossingState(outputs, seats))
 import qualified Crossing.River as State (CrossingState(..))
+
 
 -- Partitions the list of windows, and assigns them to workspaces.
 -- Each output is assigned a workspace. These are the 'visible' workspaces.

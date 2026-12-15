@@ -6,11 +6,12 @@ module Crossing.Layout.Tall
   , tile
   ) where
 
-import           Crossing.River
-import           Crossing.Layout.Mirror
-
 import           Control.Arrow ((***))
 import           Control.Applicative
+
+import           Crossing.Layout
+import           Crossing.Layout.Mirror
+
 
 -- | Change the size of the master pane.
 data Resize     = Shrink | Expand

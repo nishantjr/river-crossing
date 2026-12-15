@@ -4,6 +4,7 @@ import qualified Data.Map as M
 import           Data.Bits ((.|.))
 
 import           Crossing.River
+import           Crossing.Layout (Rectangle(..))
 import           Crossing.Layout.Core as Core
 import           Crossing.Layout.Float (float, toggleFloating)
 import           Crossing.Layout.Workspaces (shift, view, workspaces)

@@ -12,8 +12,8 @@ import           Control.Monad.Trans.Maybe (MaybeT(..), runMaybeT)
 import           Data.Typeable (Typeable)
 import qualified Data.Map as M
 
-
-import           Crossing.River
+import           Crossing.Layout
+import           Crossing.River (Crossing, focusedWindow, sendMessage)
 
 -- | Construct the floating layout.
 float :: l x a -> Floating l x a
@@ -26,7 +26,7 @@ toggleFloating r sh =  void $ runMaybeT $ do
     lift $ toggleFloating' r sh w
 
 -- | Send a message toggling floating status for a window.
-toggleFloating' :: Rectangle -> SeatHandle -> WindowHandle -> Crossing ()
+toggleFloating' :: Typeable a => Rectangle -> SeatHandle -> a -> Crossing ()
 toggleFloating' r sh w = sendMessage (ToggleFloat w r) sh
 
 
