@@ -1,6 +1,5 @@
 {-# LANGUAGE DuplicateRecordFields #-}
 {-# LANGUAGE OverloadedRecordDot #-}
-{-# OPTIONS -Wno-unused-top-binds #-} -- Record fields
 
 module Crossing.River (
       crossing
@@ -68,9 +67,6 @@ data Seat = Seat { handle :: SeatHandle
     deriving (Show)
 
 data Binding = Binding { action :: Crossing () }
-
--- | Virtual workspace indices
-type WorkspaceId = String
 
 
 -- Cache of River's Window Management state
