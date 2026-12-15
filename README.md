@@ -48,6 +48,8 @@ Our first goal is to get something we can use as a daily driver:
       At the same time other messages may be triggered outside the context of
       seats: e.g. the `Hide` messasge during the doLayout function of `(|||)`.
 
+- [ ] Explore the lens/optics packages and see if they are useful.
+
 
 Design Choices
 ==============
