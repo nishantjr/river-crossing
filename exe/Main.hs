@@ -4,10 +4,11 @@ import qualified Data.Map as M
 import           Data.Bits ((.|.))
 
 import           Crossing.River
-import           Crossing.Layout (Rectangle(..))
+import           Crossing.Layout
 import           Crossing.Layout.Core as Core
 import           Crossing.Layout.Float (float, toggleFloating)
 import           Crossing.Layout.Workspaces (shift, view, workspaces)
+import           Crossing.Layout.I3 as I3
 import           Crossing.Protocol (mod_mod1, mod_shift)
 import           Crossing.XKB
 
@@ -26,6 +27,11 @@ main = crossing $ CrossingConfig {
         , ((a_, xkb_key_j),     focusNext)
         , ((a_, xkb_key_k),     focusPrev)
 
+        , ((as, xkb_key_h),     moveFocused I3.Left)
+        , ((as, xkb_key_j),     moveFocused I3.Down)
+        , ((as, xkb_key_k),     moveFocused I3.Up)
+        , ((as, xkb_key_l),     moveFocused I3.Right)
+
         , ((a_, xkb_key_f),     sendMessage Core.NextLayout)
         , ((as, xkb_key_f),     withFocused toggleInformFullscreen)
 
@@ -43,8 +49,9 @@ main = crossing $ CrossingConfig {
     a_ = mod_mod1
     as = a_ .|. _s
     myLayout = workspaces [1..3] $ (float tiled) ||| Core.full
-    tiled   = Core.Tall nmaster ratio delta
-    nmaster = 1      -- Default number of windows in the master pane
-    ratio   = 1/2    -- Default proportion of screen occupied by master pane
-    delta   = 3/100  -- Percent of screen to increment by when resizing panes
+    tiled   = I3.emptyI3
 
+    moveFocused d sh = do
+        mf <- focusedWindow sh
+        case mf of Just f -> sendMessage (I3.Move @WindowHandle d f) sh
+                   Nothing -> pure ()

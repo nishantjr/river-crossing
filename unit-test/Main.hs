@@ -1,12 +1,6 @@
-import Test.Tasty
-import Test.Tasty.HUnit
+import           Test.Tasty
 
-basic :: TestTree
-basic = testGroup "Basic"
-    [ testCase "two plus two" $
-        assertEqual @Integer "" (2 + 2) 4
-    ]
+import qualified Crossing.Layout.I3Test as I3
 
 main :: IO ()
-main = defaultMain $ testGroup "Tests" [basic]
-
+main = defaultMain $ I3.testTree

@@ -18,7 +18,7 @@ extra-doc-files:    CHANGELOG.md
 -- until OverloadedRecordUpdate is stable.
 -- See: https://discourse.haskell.org/t/what-are-you-supposed-to-do-about-wambiguous-fields/9545/13
 common warnings
-    ghc-options: -Wall -Werror -Wno-ambiguous-fields
+    ghc-options: -Wall -Werror -Wno-ambiguous-fields -Wno-missing-home-modules
 
 common language
     default-language: GHC2024
@@ -34,13 +34,16 @@ library
                     , Crossing.XKB
                     , Crossing.River
                     , Crossing.Layout
-                    , Crossing.Layout.Core
                     , Crossing.Layout.Choose
-                    , Crossing.Layout.Full
-                    , Crossing.Layout.Tall
-                    , Crossing.Layout.Mirror
+                    , Crossing.Layout.Core
                     , Crossing.Layout.Float
+                    , Crossing.Layout.Full
+                    , Crossing.Layout.I3
+                    , Crossing.Layout.Mirror
+                    , Crossing.Layout.Tall
                     , Crossing.Layout.Workspaces
+                   -- Tests
+                    , Crossing.Layout.I3Test
     include-dirs:     .build/protocol/,
                       .
     c-sources:        cbits/river.c
@@ -62,6 +65,10 @@ library
                     , time
                     , transformers
                     , unix
+                  -- For now, we link against these so that test code can be
+                  -- nearby implementation.
+                    , tasty
+                    , tasty-hunit
 
 executable crossing
     import:           language, warnings
@@ -79,9 +86,10 @@ test-suite unit-test
     type: exitcode-stdio-1.0
     main-is: Main.hs
     hs-source-dirs:
-        unit-test
+      , unit-test
     build-depends:
         river-crossing
+      , base
+      , mtl
       , tasty
       , tasty-hunit
-      , base
