@@ -1,11 +1,13 @@
 module Crossing.Layout (
-      Dimensions(..), Position(..), Rectangle(..)
+      Dimension, Dimensions(..), Position(..), Rectangle(..)
 
     , SeatHandle
 
     , Outcome(..), unwrap, whenChanged
     , Layout(..), LayoutClass(..), LayoutT(..)
-    , getLayout, putLayout, modifyLayout, unhandled
+    , execLayoutT
+    , getLayout, putLayout, unhandled
+    , modifyLayout, modifyLayoutMaybe
     , hoistLayoutT, liftLayout
     , optionally, guardJust
     , zoom, toAll, toFirst
@@ -17,7 +19,7 @@ module Crossing.Layout (
 import           Crossing.Protocol (SeatHandle)
 
 import           Control.Applicative
-import           Control.Monad (ap)
+import           Control.Monad.Extra
 import           Control.Monad.State
 import           Control.Monad.Trans.Maybe (MaybeT(..))
 import           Data.Foldable (toList)
@@ -49,8 +51,13 @@ data Rectangle = Rectangle {
 -- | Layout operations may update its current state. We allow indicting that no
 -- change has happened by returning Nothing. This may allow optimizations.
 -- This is not unlike (StateT (MaybeT ...) ...).
---
 newtype LayoutT s x a = LayoutT { runLayoutT :: s -> x (Outcome s a) }
+
+execLayoutT :: Monad x => LayoutT s x a -> s -> x s
+execLayoutT l s = l.runLayoutT s >>= \cases
+    (Unchanged _)  -> pure s
+    (Changed _ s') -> pure s'
+
 data Outcome s a = Unchanged a | Changed a s
     deriving Functor
 
@@ -61,6 +68,7 @@ unwrap (Changed a _) = a
 whenChanged :: Monad m => Outcome s a -> (s -> m ()) -> m ()
 whenChanged (Unchanged _) _ = pure ()
 whenChanged (Changed _ s) f = f s
+
 
 instance Functor x => Functor (LayoutT s x) where
     fmap f (LayoutT g) = LayoutT $ \s -> fmap (\case
@@ -91,6 +99,9 @@ getLayout = LayoutT $ \s -> pure (Unchanged s)
 
 putLayout :: Monad x => s -> LayoutT s x ()
 putLayout s = LayoutT $ \_ -> pure (Changed () s)
+
+modifyLayoutMaybe :: Monad x => (s -> Maybe s) -> LayoutT s x ()
+modifyLayoutMaybe f = getLayout >>= \s -> whenJust (f s) putLayout
 
 modifyLayout :: Monad x => (s -> s) -> LayoutT s x ()
 modifyLayout f = fmap f getLayout >>= putLayout
@@ -193,12 +204,13 @@ class (Show (l x a), Typeable l, Monad x) => LayoutClass l x a    where
     -- In the future, we should provide a sensible rule of thumb for this
     -- choice.
     onMessage :: SeatHandle -> SomeMessage -> LayoutT (l x a) (MaybeT x) ()
+    onMessage _ _ = unhandled
 
     -- | Handle a message and, in the case of combinators broadcast to all
     -- sublayouts. These may be initiated outside of a seat interaction,
     -- e.g. a window is closed, output is removed etc.
     onBroadcast::              SomeMessage -> LayoutT (l x a) x          ()
-
+    onBroadcast _ = pure ()
 
 -- | An existential type that can hold any object that is in 'Read'
 --   and 'LayoutClass'.
@@ -233,6 +245,7 @@ class Typeable a => Message a
 -- A wrapped value of some type in the 'Message' class.
 --
 data SomeMessage = forall a. Message a => SomeMessage a
+--- TODO: It would be nice if this had a show instancce
 
 -- |
 -- And now, unwrap a given, unknown 'Message' type, performing a (dynamic)

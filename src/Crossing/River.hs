@@ -89,8 +89,9 @@ data CrossingState = CrossingState
 
 -- Immutable configuration
 data CrossingConfig l = CrossingConfig
-        { layout       :: l Crossing WindowHandle
-        , onStartup    :: Crossing ()
+        { onStartup    :: Crossing ()
+        , onNewWindow  :: WindowHandle -> Crossing ()
+        , layout       :: l Crossing WindowHandle
         , keyBindings  :: M.Map (Modifier,KeySym) (SeatHandle -> Crossing ())
         }
 
@@ -222,6 +223,7 @@ manageAndRender _ = pure Nothing
 cacheRiverState :: Event -> Crossing (Maybe [Request])
 cacheRiverState (WMWindow _wm win) = runMaybeT $
     do st <- get
+       config <- lift ask
        let node = riverWindowGetNode win
        put $ st { windows = M.insert win (Window win node False) st.windows }
        -- Focus newly created window. This could be obtrusive--perhaps
@@ -230,6 +232,9 @@ cacheRiverState (WMWindow _wm win) = runMaybeT $
        forM_ (M.elems st.seats) $ \s -> do
           when (isNothing s.focused) (lift $ focusWindow win s.handle)
        lift $ broadcastMessage (WindowCreated win)
+       liftIO $ _river_window_v1_use_ssd win
+       lift $ config.onNewWindow win
+
        pure []
 cacheRiverState (WindowClosed win) = runMaybeT $
     do st <- get
