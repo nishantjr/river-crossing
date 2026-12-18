@@ -32,18 +32,13 @@ import           Data.Typeable
 data Position = Position { x :: Int32, y :: Int32 }
     deriving (Eq, Read, Show)
 
--- XXX For some reason, River/Wayland dimensions are signed.
--- Document why this is.
 type Dimension     = Int32
 data Dimensions = Dimensions { width :: Dimension, height :: Dimension }
     deriving (Eq, Read, Show)
 
--- compatibility for XMonad
 data Rectangle = Rectangle {
-        rect_x      :: !Int32,
-        rect_y      :: !Int32,
-        rect_width  :: !Dimension,
-        rect_height :: !Dimension
+            x      :: !Int32,     y      :: !Int32,
+            width  :: !Dimension, height :: !Dimension
         }
     deriving (Eq, Read, Show)
 
