@@ -136,11 +136,11 @@ orient o (Loc t ((SplitCtx _ ls rs):ps)) = Loc t $ (SplitCtx o ls rs):ps
 move :: Direction -> Loc x a -> Loc x a
 move d (Loc t   (SplitCtx o ls rs : ps))
     | toOrientation d == o, isBefore d, (l:ls') <- ls =
-        case l of Window _       -> Loc t $                                 (SplitCtx o ls' (l:rs)) : ps
-                  (Split o' ws)  -> Loc t $ (SplitCtx o' (reverse ws) []) : (SplitCtx o ls' rs)     : ps
+        case l of Window _       -> Loc t $                        (SplitCtx o ls' (l:rs)) : ps
+                  (Split o' ws)  -> Loc t $ (SplitCtx o'  [] ws) : (SplitCtx o ls' rs)     : ps
     | toOrientation d == o, isAfter  d, (r:rs') <- rs =
-        case r of Window _       -> Loc t $                                 (SplitCtx o (r:ls) rs') : ps
-                  (Split o' ws)  -> Loc t $ (SplitCtx o' (reverse ws) []) : (SplitCtx o ls rs')     : ps
+        case r of Window _       -> Loc t $                        (SplitCtx o (r:ls) rs') : ps
+                  (Split o' ws)  -> Loc t $ (SplitCtx o'  [] ws) : (SplitCtx o ls rs')     : ps
 
 -- Even though we are in the correct orientation, we must go up since theres
 -- no node in the right direction to swap with.
@@ -165,7 +165,7 @@ finalizeMove d ctxpair = case ctxpair of
     ((SplitCtx o ls rs):ps, inner)
         -> if     (isBefore d)
            then   SplitCtx o ls ((maybeToList $ collapse inner) ++ rs) : ps
-           else   SplitCtx o (ls ++ (maybeToList $ collapse inner)) rs : ps
+           else   SplitCtx o ((maybeToList $ collapse inner) ++ ls) rs : ps
 
   where
     -- collapse a split, removing the hole
@@ -203,7 +203,8 @@ layoutTree r (Split o as)
       (extent, base) = case o of Horizontal -> (r.width, r.x)
                                  Vertical   -> (r.height, r.y)
       n = fromIntegral $ length as
-      slices = [ (wExtent, base + i * wExtent) | i <- [0..], let wExtent = extent `div` n]
+      pos i = base + (i * extent) `div` n -- Round as late as possible.
+      slices = [ (pos (i+1) - pos i, pos i) | i <- [0..] ]
       makeRect (wExtent, wPos) =
         case o of Horizontal -> r { x=wPos,  width=wExtent }
                   Vertical   -> r { y=wPos,  height=wExtent }
