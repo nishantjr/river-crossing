@@ -22,6 +22,8 @@ module Crossing.Protocol
     , _river_window_v1_focus_window
     , _river_window_v1_inform_fullscreen
     , _river_window_v1_inform_not_fullscreen
+    , _river_window_v1_use_csd
+    , _river_window_v1_use_ssd
     , sendRequest
     , Modifier
     , Request(..)
@@ -316,6 +318,11 @@ foreign import capi "river-window-management-v1-client.h river_window_v1_show"
     _river_window_v1_show :: WindowHandle -> IO ()
 foreign import capi "river-window-management-v1-client.h river_window_v1_hide"
     _river_window_v1_hide :: WindowHandle -> IO ()
+
+foreign import capi "river-window-management-v1-client.h river_window_v1_use_ssd"
+    _river_window_v1_use_ssd :: WindowHandle -> IO ()
+foreign import capi "river-window-management-v1-client.h river_window_v1_use_csd"
+    _river_window_v1_use_csd :: WindowHandle -> IO ()
 
 foreign import capi "river-window-management-v1-client.h river_seat_v1_focus_window"
     _river_window_v1_focus_window :: SeatHandle -> WindowHandle -> IO ()
