@@ -4,9 +4,8 @@ module Crossing.Layout.Workspaces (
     ) where
 
 import           Control.Applicative
-import           Control.Monad (guard)
+import           Control.Monad (guard, void)
 import           Control.Monad.State
-import           Control.Monad.Trans.Maybe (MaybeT(..))
 import           Control.Monad.Extra (whenJust, whenJustM)
 import qualified Data.Bimap as B
 import           Data.List
@@ -17,6 +16,27 @@ import           Data.Typeable
 import           Crossing.Layout
 import           Crossing.River hiding (CrossingConfig(..), CrossingState(outputs, seats))
 import qualified Crossing.River as State (CrossingState(..))
+
+
+view :: Tag -> SeatHandle -> Crossing ()
+view t seat = void $ sendMessage (View @WindowHandle t) seat
+
+shift :: Tag -> SeatHandle -> Crossing ()
+shift t seat = whenJustM (focusedWindow seat) $ \focused ->
+            void $ sendMessage (MoveWindowToWorkspace focused t) seat
+
+data WorkspaceMessage a
+  = FocusOutput SeatHandle OutputHandle
+  -- | View the tagged workspace on that output. If the workspace is already
+  -- visible, do nothing.
+  | WorkspaceForOutput OutputHandle Tag
+  | MoveWindowToWorkspace a Tag
+  | View Tag
+  -- TODO: GreedyView?
+
+deriving instance (Show a) => Show (WorkspaceMessage a)
+instance (Typeable a) => Message (WorkspaceMessage a)
+
 
 
 -- Partitions the list of windows, and assigns them to workspaces.
@@ -48,18 +68,6 @@ data Workspace l x a = Workspace { layout :: l x a
                                  }
 deriving instance (Show a, Show (l x a)) => Show (Workspace l x a)
 
-data WorkspaceMessage a
-  = FocusOutput SeatHandle OutputHandle
-  -- | View the tagged workspace on that output. If the workspace is already
-  -- visible, do nothing.
-  | WorkspaceForOutput OutputHandle Tag
-  | MoveWindowToWorkspace a Tag
-  | View Tag
-  -- TODO: GreedyView?
-
-deriving instance (Show a) => Show (WorkspaceMessage a)
-instance (Typeable a) => Message (WorkspaceMessage a)
-
 instance (Eq a, Show a, Typeable a, LayoutClass l x a, MonadCrossing x)
             => LayoutClass (Workspaces l) x a
   where
@@ -88,17 +96,17 @@ instance (Eq a, Show a, Typeable a, LayoutClass l x a, MonadCrossing x)
 
     -- Workspace Management ---------------------------------------------------
     onMessage sh m =     handleM onWorkspaceMessage m
-                     <|> forwardFocused -- don't send to non-focused workspaces
-                                        -- emulating XMonad's sendMessage.
+                     <|> forwardFocused m -- don't send to non-focused workspaces
+                                          -- emulating XMonad's sendMessage.
       where
-        onWorkspaceMessage :: WorkspaceMessage a ->
-                LayoutT (Workspaces l x a) (MaybeT x) ()
         onWorkspaceMessage (FocusOutput s o) = getLayout >>= \l -> do
             guard (M.member s l.seats && B.member o l.outputs)
             putLayout $ l { seats = M.insert s (SeatInfo o M.empty) l.seats }
+            pure ()
         onWorkspaceMessage (WorkspaceForOutput o t) = getLayout >>= \l -> do
             guard (M.member t l.workspaces && B.member o l.outputs)
             putLayout $ l { outputs = B.insert o t l.outputs } --- XXX
+            pure ()
         onWorkspaceMessage (MoveWindowToWorkspace w t)  = getLayout >>= \l -> do
             guard (M.member t l.workspaces)
             putLayout $ l { workspaces = M.mapWithKey
@@ -116,12 +124,12 @@ instance (Eq a, Show a, Typeable a, LayoutClass l x a, MonadCrossing x)
             o' <- guardJust (B.lookupR t l'.outputs)
             onWorkspaceMessage (FocusOutput sh o')
 
-        forwardFocused = getLayout >>= \l -> do
+        forwardFocused m' = getLayout >>= \l -> do
             oh <- guardJust $ M.lookup sh l.seats >>= Just . (.handle)
             tag <- guardJust $ B.lookup oh l.outputs
-            zoomTag tag $ toFirst $ onMessage sh m
+            zoomTag tag $ toFirst $ onMessage sh m'
 
-zoomTag :: Monad m => Tag -> LayoutT (Maybe (l x a)) m () -> LayoutT (Workspaces l x a) m ()
+zoomTag :: Monad m => Tag -> LayoutT (Maybe (l x a)) m r -> LayoutT (Workspaces l x a) m r
 zoomTag tag = zoom heat cool
   where
     heat l = M.lookup tag l.workspaces >>= Just . (.layout)
@@ -189,9 +197,3 @@ zoomLayout :: (Monoid r, Monad x) =>
 zoomLayout f = (zoom ((.layout) . snd)
                                     (\sl (t,ws) -> (t,ws { layout = sl })) f)
 
-view :: Tag -> SeatHandle -> Crossing ()
-view t seat = sendMessage (View @WindowHandle t) seat
-
-shift :: Tag -> SeatHandle -> Crossing ()
-shift t seat = whenJustM (focusedWindow seat) $ \focused ->
-            sendMessage (MoveWindowToWorkspace focused t) seat

@@ -1,5 +1,6 @@
 module Main (main) where
 
+import           Control.Monad (void)
 import           Data.Bits ((.|.))
 import qualified Data.Map as M
 
@@ -39,7 +40,7 @@ main = crossing $ CrossingConfig {
         , ((cas, xkb_key_k),     I3.growFocused I3.Up)
         , ((cas, xkb_key_l),     I3.growFocused I3.Right)
 
-        , ((_a_, xkb_key_f),     sendMessage Core.NextLayout)
+        , ((_a_, xkb_key_f),     void . (sendMessage Core.NextLayout))
         , ((_as, xkb_key_f),     withFocused toggleInformFullscreen)
 
         , ((_a_, xkb_key_space), toggleFloating (Rectangle 0 0 100 100))

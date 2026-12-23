@@ -71,12 +71,13 @@ instance (Monad x, LayoutClass l x a, LayoutClass r x a)
         Choose CL _ _ -> left  (doLayout r ws)
         Choose CR _ _ -> right (doLayout r ws)
 
-    onMessage sh m = handleM onChangeLayout m <|> forward
+    onMessage sh m =    handleM onChangeLayout m
+                    <|> forward m
       where
-        forward = getLayout >>= \case Choose CL _ _ -> left  (onMessage sh m)
-                                      Choose CR _ _ -> right (onMessage sh m)
+        forward m' = getLayout >>= \case Choose CL _ _ -> left  (onMessage sh m')
+                                         Choose CR _ _ -> right (onMessage sh m')
 
-        onChangeLayout :: ChangeLayout -> LayoutT (Choose l r x a) (MaybeT x) ()
+
         onChangeLayout NextLayout =     onChangeLayout NextNoWrap
                                     <|> onChangeLayout FirstLayout
         onChangeLayout NextNoWrap = notifyHidden $ getLayout >>= \case
@@ -91,9 +92,9 @@ instance (Monad x, LayoutClass l x a, LayoutClass r x a)
         onChangeLayout FirstLayout = notifyHidden $
            (left $ optionally $ onMessage sh FirstLayout) >> setDir CL
 
-        onChangeLayout (JumpToLayout desc) = notifyHidden $
-             ((left  $ optionally (onMessage sh m) >> checkDesc) >> setDir CL)
-         <|> ((right $ optionally (onMessage sh m) >> checkDesc) >> setDir CR)
+        onChangeLayout m'@(JumpToLayout desc) = notifyHidden $
+             ((left  $ optionally (onMessage sh m') >> checkDesc) >> setDir CL)
+         <|> ((right $ optionally (onMessage sh m') >> checkDesc) >> setDir CR)
           where
             checkDesc :: LayoutClass l' x a => LayoutT (l' x a) (MaybeT x) ()
             checkDesc = getLayout >>= \l' -> guard (description l' == desc)

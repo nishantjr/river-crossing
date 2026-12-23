@@ -1,3 +1,5 @@
+{-# LANGUAGE TypeFamilies #-}
+
 module Crossing.Layout (
       Dimension, Dimensions(..), Position(..), Rectangle(..)
 
@@ -13,7 +15,7 @@ module Crossing.Layout (
     , optionally, guardJust
     , zoom, toAll, toFirst
 
-    , Message, LayoutBroadcasts(..)
+    , Message(..), LayoutBroadcasts(..)
     , Broadcast
   ) where
 
@@ -150,12 +152,12 @@ holes ts = [ (x, \y -> fmap (\(j, z) -> if j == i then y else z) indexed)
 -- that handles it wins, and only that one is updated. Unhandled if none do.
 toFirstOf :: Monad m
           => (p -> [(c, c -> p)])
-          -> LayoutT c (MaybeT m) () -> LayoutT p (MaybeT m) ()
+          -> LayoutT c (MaybeT m) a -> LayoutT p (MaybeT m) a
 toFirstOf sub act = LayoutT $ \p -> asum
     [ (.runLayoutT) (zoom (const c) (\c' _ -> plug c') act) p | (c, plug) <- sub p ]
 
 toFirst :: (Traversable t, Monad m)
-        => LayoutT c (MaybeT m) () -> LayoutT (t c) (MaybeT m) ()
+        => LayoutT c (MaybeT m) a -> LayoutT (t c) (MaybeT m) a
 toFirst = toFirstOf holes
 
 -- | Implementations of the Layout class define how windows are arranged,
@@ -202,7 +204,7 @@ class (Show (l x a), Typeable l, Monad x) => LayoutClass l x a    where
     --
     -- In the future, we should provide a sensible rule of thumb for this
     -- choice.
-    onMessage :: Message m => SeatHandle -> m -> LayoutT (l x a) (MaybeT x) ()
+    onMessage :: Message m => SeatHandle -> m -> LayoutT (l x a) (MaybeT x) (Reply m)
     onMessage _ _ = unhandled
 
     -- | Handle a broadcast, and in the case of combinators broadcast to all
@@ -234,12 +236,14 @@ instance Show (Layout x a) where
     show (Layout l) = show l
 
 -- | User-extensible messages must be a member of this class.
-class Typeable a => Message a
+class Typeable a => Message a where
+    type Reply a
+    type Reply a = ()
 
 -- | onMessage is polymorphic in the message type. handle lets us
 -- define a handler for a particular instance.
 handleM :: forall m n f. (Message m, Message n, Alternative f)
-       => (n -> f ()) -> m -> f ()
+       => (n -> f (Reply n)) -> m -> f (Reply m)
 handleM g m = case eqT @m @n of
   Just Refl -> g m
   Nothing   -> empty

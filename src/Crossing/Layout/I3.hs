@@ -48,13 +48,13 @@ emptyI3 = I3 $ Split Horizontal []
 moveFocused :: Direction -> SeatHandle -> Crossing ()
 moveFocused d sh = do
     mf <- River.focusedWindow sh
-    case mf of Just f -> River.sendMessage (Move d f) sh
+    case mf of Just f -> void $ River.sendMessage (Move d f) sh
                Nothing -> pure ()
 
 growFocused :: Direction -> SeatHandle -> Crossing ()
 growFocused d sh = do
     mf <- River.focusedWindow sh
-    case mf of Just f -> River.sendMessage (Grow d (1 / 10) f) sh
+    case mf of Just f -> void $ River.sendMessage (Grow d (1 / 10) f) sh
                Nothing -> pure ()
 
 placeNearFocused :: River.WindowHandle -> Crossing ()

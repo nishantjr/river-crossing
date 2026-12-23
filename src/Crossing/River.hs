@@ -123,13 +123,15 @@ instance (Typeable a) => Broadcast (WindowBroadcasts a)
 -- XXX force a ManageDirty?
 -- We currently don't need to force a refresh, because River assumes we're
 -- dirty after most events that trigger stuff.
-sendMessage :: Message m => m -> SeatHandle -> Crossing ()
+sendMessage :: Message m => m -> SeatHandle -> Crossing (Maybe (Reply m))
 sendMessage m sh = do
     st <- liftCrossing $ get
     layout' <- runMaybeT $ (onMessage sh m).runLayoutT st.currLayout
     case layout' of
-        Just (Changed () l') -> liftCrossing $ modify (\st' -> st'{currLayout=l'})
-        _ -> pure ()
+        Just (Changed r l') -> liftCrossing $ modify (\st' -> st'{currLayout=l'})
+                               >> pure (Just r)
+        Just (Unchanged r)  -> pure (Just r)
+        Nothing             -> pure Nothing
 
 broadcastMessage :: Broadcast m => m -> Crossing ()
 broadcastMessage m = do

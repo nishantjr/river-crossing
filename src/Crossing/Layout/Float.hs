@@ -28,7 +28,7 @@ toggleFloating r sh =  void $ runMaybeT $ do
 
 -- | Send a message toggling floating status for a window.
 toggleFloating' :: Typeable a => Rectangle -> SeatHandle -> a -> Crossing ()
-toggleFloating' r sh w = sendMessage (ToggleFloat w r) sh
+toggleFloating' r sh w = void $ sendMessage (ToggleFloat w r) sh
 
 
 data Floating l x a =
