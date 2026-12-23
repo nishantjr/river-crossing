@@ -44,6 +44,7 @@ library
                     , Crossing.Layout.Tall
                     , Crossing.Layout.Workspaces
                    -- Tests
+                    , Crossing.Layout.ChooseTest
                     , Crossing.Layout.I3Test
     include-dirs:     .build/protocol/,
                       .

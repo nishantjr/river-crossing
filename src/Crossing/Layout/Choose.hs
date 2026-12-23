@@ -82,8 +82,8 @@ instance (Monad x, LayoutClass l x a, LayoutClass r x a)
         onChangeLayout NextNoWrap = notifyHidden $ getLayout >>= \case
             (Choose CL _ _) ->
                     (left  $ onMessage sh NextNoWrap)       -- try moving next in a nested layout.
-                <|> (  setDir CR                              -- otherwise move to the right.
-                    >> (optionally $                          -- If it is nested
+                <|> (  setDir CR                            -- otherwise move to the right.
+                    >> (optionally $                        -- If it is nested
                          right $ onMessage sh FirstLayout)  -- move to its first
                     )
             (Choose CR _ _) -> right $ onMessage sh NextNoWrap
@@ -96,7 +96,7 @@ instance (Monad x, LayoutClass l x a, LayoutClass r x a)
          <|> ((right $ optionally (onMessage sh m) >> checkDesc) >> setDir CR)
           where
             checkDesc :: LayoutClass l' x a => LayoutT (l' x a) (MaybeT x) ()
-            checkDesc = getLayout >>= \l' -> guard (description l' /= desc)
+            checkDesc = getLayout >>= \l' -> guard (description l' == desc)
 
 
     onBroadcast m = do
