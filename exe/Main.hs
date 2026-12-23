@@ -9,6 +9,7 @@ import           Crossing.Layout.Core as Core
 import           Crossing.Layout.Float (float, toggleFloating)
 import           Crossing.Layout.Workspaces (shift, view, workspaces)
 import qualified Crossing.Layout.I3 as I3
+import           Crossing.Layout.Spacing
 import           Crossing.Protocol
 import           Crossing.XKB
 
@@ -57,5 +58,5 @@ main = crossing $ CrossingConfig {
     _as = _a_ .|. __s
     cas = c__ .|. _a_ .|. __s
     myLayout = workspaces [1..3] $ (float tiled) ||| Core.full
-    tiled   = I3.emptyI3
+    tiled   = spacingWithEdge 5 I3.emptyI3
 

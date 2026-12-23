@@ -41,6 +41,7 @@ library
                     , Crossing.Layout.Full
                     , Crossing.Layout.I3
                     , Crossing.Layout.Mirror
+                    , Crossing.Layout.Spacing
                     , Crossing.Layout.Tall
                     , Crossing.Layout.Workspaces
                    -- Tests
