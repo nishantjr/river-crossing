@@ -1,11 +1,12 @@
 module Crossing.Layout.Float (
-    float, FloatMessages(..),
+    float, FloatMessage(..),
     toggleFloating, toggleFloating'
   ) where
 
 import           Prelude hiding (Float, Floating)
 
 import           Control.Arrow (first, second)
+import           Control.Applicative
 import           Control.Monad (void)
 import           Control.Monad.Trans (lift)
 import           Control.Monad.Trans.Maybe (MaybeT(..), runMaybeT)
@@ -36,10 +37,10 @@ data Floating l x a =
              }
 deriving instance (Show a, Show (l x a)) => Show (Floating l x a)
 
-data FloatMessages a = Float a Rectangle
-                     | Sink a
-                     | ToggleFloat a Rectangle
-instance (Typeable a) => Message (FloatMessages a)
+data FloatMessage a = Float a Rectangle
+                    | Sink a
+                    | ToggleFloat a Rectangle
+instance (Typeable a) => Message (FloatMessage a)
 
 instance (Ord a, Show a, Typeable a, Show (l x a), LayoutClass l x a, Monad x)
     => LayoutClass (Floating l) x a      where
@@ -51,18 +52,16 @@ instance (Ord a, Show a, Typeable a, Show (l x a), LayoutClass l x a, Monad x)
         restRects <- zoom' $ doLayout r rest
         pure (fRects ++ restRects)
 
-    onMessage _ m | Just (Float a r) <- fromMessage m = modifyLayout $ \l ->
-        l{ floating = M.insert a r l.floating }
-
-    onMessage _ m | Just (Sink a) <- fromMessage m = modifyLayout $ \l ->
-        l{ floating = M.delete a l.floating }
-
-    onMessage sh m | Just (ToggleFloat a r) <- fromMessage m = getLayout >>= \l ->
-        if (M.member a l.floating)
-        then onMessage sh (SomeMessage $ Sink  a)
-        else onMessage sh (SomeMessage $ Float a r)
-
-    onMessage sh m = zoom' $ onMessage sh m
+    onMessage sh m = (handleM onFloatMessage m) <|> (zoom' $ onMessage sh m)
+      where
+        onFloatMessage (Float a r) =
+            modifyLayout $ \l -> l{ floating = M.insert a r l.floating }
+        onFloatMessage (Sink a) =
+            modifyLayout $ \l -> l{ floating = M.delete a l.floating }
+        onFloatMessage (ToggleFloat a r) = getLayout >>= \l ->
+                if (M.member a l.floating)
+                then onMessage sh (Sink  a)
+                else onMessage sh (Float a r)
 
     onBroadcast m = zoom' $ onBroadcast m
 

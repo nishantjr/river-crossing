@@ -43,12 +43,12 @@ instance Monad x => LayoutClass Tall x a where
       where rs l = tile l.ratio r l.nMaster (length ws)
             layout l = zip ws (rs l)
 
-    onMessage _ m =     asum (resize     <$> (fromMessage m))
-                    <|> asum (incmastern <$> (fromMessage m))
+    onMessage _ m =     handleM onResize m
+                    <|> handleM onIncmastern m
       where
-        resize Shrink             = modifyLayout $ \l -> l { ratio = max 0 $ l.ratio- l.delta }
-        resize Expand             = modifyLayout $ \l -> l { ratio = min 1 $ l.ratio+ l.delta }
-        incmastern (IncMasterN d) = modifyLayout $ \l -> l { nMaster = max 0 $ l.nMaster + d }
+        onResize Shrink             = modifyLayout $ \l -> l { ratio = max 0 $ l.ratio- l.delta }
+        onResize Expand             = modifyLayout $ \l -> l { ratio = min 1 $ l.ratio+ l.delta }
+        onIncmastern (IncMasterN d) = modifyLayout $ \l -> l { nMaster = max 0 $ l.nMaster + d }
 
     onBroadcast _ = pure ()
 

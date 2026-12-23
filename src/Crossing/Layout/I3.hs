@@ -16,7 +16,7 @@ import           Prelude hiding (Left, Right)
 import           Control.Monad.Extra
 import           Control.Monad.Trans
 import           Control.Monad.Trans.Maybe
-import           Data.Foldable (asum, toList, find)
+import           Data.Foldable (toList, find)
 import           Data.Maybe
 import           Data.Typeable
 
@@ -183,7 +183,7 @@ instance (Eq a, Show a, Typeable a, Monad x) => LayoutClass I3 x a where
                   Window   a -> Split Horizontal  $ addedWWins ++ [weighted1 $ Window a]
                   Split o as -> Split o           $ addedWWins ++ as
 
-    onMessage _ m = zoomTree $ asum (onI3Message <$> fromMessage m)
+    onMessage _ m = zoomTree $ handleM onI3Message m
       where
         onI3Message :: I3Message a -> LayoutT (Tree a) (MaybeT x) ()
         onI3Message (Wrap o a)   = modifyLayoutMaybe $ modifyAtLocMaybe a (wrap o)

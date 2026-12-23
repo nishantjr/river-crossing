@@ -41,12 +41,6 @@ data Choose l r x a = Choose CLR (l x a) (r x a) deriving (Read, Show)
 -- | Choose the current sub-layout (left or right) in 'Choose'.
 data CLR = CL | CR deriving (Read, Show, Eq)
 
--- | A small wrapper around onMessage, as it is tedious to write
--- SomeMessage repeatedly.
-handle :: (LayoutClass l x a, Message m, Monad x) =>
-    SeatHandle -> m -> LayoutT (l x a) (MaybeT x) ()
-handle sh m = onMessage sh (SomeMessage m)
-
 -- | Compare the original layout with the new one, and notify any newly hidden
 -- layouts.
 notifyHidden :: (LayoutClass l x w, LayoutClass r x w)
@@ -57,8 +51,8 @@ notifyHidden act = do
     a <- act
     (Choose d' _ _) <- getLayout
     case (d, d') of
-        (CL, CR) -> left  (liftLayout $ onBroadcast $ SomeMessage Hide)
-        (CR, CL) -> right (liftLayout $ onBroadcast $ SomeMessage Hide)
+        (CL, CR) -> left  (liftLayout $ onBroadcast Hide)
+        (CR, CL) -> right (liftLayout $ onBroadcast Hide)
         _        -> pure ()
     pure a
 
@@ -77,30 +71,32 @@ instance (Monad x, LayoutClass l x a, LayoutClass r x a)
         Choose CL _ _ -> left  (doLayout r ws)
         Choose CR _ _ -> right (doLayout r ws)
 
-    onMessage sh m | Just NextLayout <- fromMessage m =
-            handle sh NextNoWrap
-        <|> handle sh FirstLayout
-
-    onMessage sh m | Just NextNoWrap <- fromMessage m = notifyHidden $ getLayout >>= \case
-        (Choose CL _ _) -> (left  $ handle sh NextNoWrap)       -- try moving next in a nested layout.
-                       <|> (  setDir CR                         -- otherwise move to the right.
-                           >> (optionally $                     -- If it is nested
-                                right $ handle sh FirstLayout)  -- move to its first
-                           )
-        (Choose CR _ _) -> right $ handle sh NextNoWrap
-
-    onMessage sh m | Just FirstLayout <- fromMessage m = notifyHidden $
-           (left $ optionally $ handle sh FirstLayout) >> setDir CL
-
-    onMessage sh m | Just (JumpToLayout desc) <- fromMessage m = notifyHidden $
-         ((left  $ optionally (onMessage sh m) >> checkDesc desc) >> setDir CL)
-     <|> ((right $ optionally (onMessage sh m) >> checkDesc desc) >> setDir CR)
+    onMessage sh m = handleM onChangeLayout m <|> forward
       where
-        checkDesc desc = getLayout >>= \l' -> guard (description l' /= desc)
+        forward = getLayout >>= \case Choose CL _ _ -> left  (onMessage sh m)
+                                      Choose CR _ _ -> right (onMessage sh m)
 
-    onMessage m sh = getLayout >>= \case
-        Choose CL _ _ -> left (onMessage m sh)
-        Choose CR _ _ -> right (onMessage m sh)
+        onChangeLayout :: ChangeLayout -> LayoutT (Choose l r x a) (MaybeT x) ()
+        onChangeLayout NextLayout =     onChangeLayout NextNoWrap
+                                    <|> onChangeLayout FirstLayout
+        onChangeLayout NextNoWrap = notifyHidden $ getLayout >>= \case
+            (Choose CL _ _) ->
+                    (left  $ onMessage sh NextNoWrap)       -- try moving next in a nested layout.
+                <|> (  setDir CR                              -- otherwise move to the right.
+                    >> (optionally $                          -- If it is nested
+                         right $ onMessage sh FirstLayout)  -- move to its first
+                    )
+            (Choose CR _ _) -> right $ onMessage sh NextNoWrap
+
+        onChangeLayout FirstLayout = notifyHidden $
+           (left $ optionally $ onMessage sh FirstLayout) >> setDir CL
+
+        onChangeLayout (JumpToLayout desc) = notifyHidden $
+             ((left  $ optionally (onMessage sh m) >> checkDesc) >> setDir CL)
+         <|> ((right $ optionally (onMessage sh m) >> checkDesc) >> setDir CR)
+          where
+            checkDesc :: LayoutClass l' x a => LayoutT (l' x a) (MaybeT x) ()
+            checkDesc = getLayout >>= \l' -> guard (description l' /= desc)
 
 
     onBroadcast m = do

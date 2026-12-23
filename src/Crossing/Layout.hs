@@ -6,13 +6,15 @@ module Crossing.Layout (
     , Outcome(..), unwrap, whenChanged
     , Layout(..), LayoutClass(..), LayoutT(..)
     , execLayoutT
-    , getLayout, putLayout, unhandled
+    , getLayout, putLayout, handleM, unhandled
+    , handleB
     , modifyLayout, modifyLayoutMaybe
     , hoistLayoutT, liftLayout
     , optionally, guardJust
     , zoom, toAll, toFirst
 
-    , Message, SomeMessage(..), LayoutMessages(..), fromMessage
+    , Message, LayoutBroadcasts(..)
+    , Broadcast
   ) where
 
 -- TODO: This should be a parameter?
@@ -105,9 +107,6 @@ modifyLayoutMaybe f = getLayout >>= \s -> whenJust (f s) putLayout
 
 modifyLayout :: Monad x => (s -> s) -> LayoutT s x ()
 modifyLayout f = fmap f getLayout >>= putLayout
-
-unhandled :: Monad x => LayoutT s (MaybeT x) a
-unhandled = lift empty
 
 hoistLayoutT :: (forall b. m b -> n b) -> LayoutT s m a -> LayoutT s n a
 hoistLayoutT nt (LayoutT f) = LayoutT $ \s -> nt (f s)
@@ -203,13 +202,14 @@ class (Show (l x a), Typeable l, Monad x) => LayoutClass l x a    where
     --
     -- In the future, we should provide a sensible rule of thumb for this
     -- choice.
-    onMessage :: SeatHandle -> SomeMessage -> LayoutT (l x a) (MaybeT x) ()
+    onMessage :: Message m => SeatHandle -> m -> LayoutT (l x a) (MaybeT x) ()
     onMessage _ _ = unhandled
 
-    -- | Handle a message and, in the case of combinators broadcast to all
+    -- | Handle a broadcast, and in the case of combinators broadcast to all
     -- sublayouts. These may be initiated outside of a seat interaction,
-    -- e.g. a window is closed, output is removed etc.
-    onBroadcast::              SomeMessage -> LayoutT (l x a) x          ()
+    -- e.g. a window is closed, output is removed etc, and so does not have
+    -- an associated seat.
+    onBroadcast:: Broadcast m =>            m -> LayoutT (l x a) x          ()
     onBroadcast _ = pure ()
 
 -- | An existential type that can hold any object that is in 'Read'
@@ -233,29 +233,34 @@ withLayout act = LayoutT $ \(Layout l) ->
 instance Show (Layout x a) where
     show (Layout l) = show l
 
--- | Based on ideas in /An Extensible Dynamically-Typed Hierarchy of
--- Exceptions/, Simon Marlow, 2006. Use extensible messages to the
--- 'onMessage' handler.
---
--- User-extensible messages must be a member of this class.
---
+-- | User-extensible messages must be a member of this class.
 class Typeable a => Message a
 
--- |
--- A wrapped value of some type in the 'Message' class.
---
-data SomeMessage = forall a. Message a => SomeMessage a
---- TODO: It would be nice if this had a show instancce
+-- | onMessage is polymorphic in the message type. handle lets us
+-- define a handler for a particular instance.
+handleM :: forall m n f. (Message m, Message n, Alternative f)
+       => (n -> f ()) -> m -> f ()
+handleM g m = case eqT @m @n of
+  Just Refl -> g m
+  Nothing   -> empty
 
--- |
--- And now, unwrap a given, unknown 'Message' type, performing a (dynamic)
--- type check on the result.
---
-fromMessage :: Message m => SomeMessage -> Maybe m
-fromMessage (SomeMessage m) = cast m
+-- | onBroadcast is polymorphic in the message type. handle lets us
+-- define a handler for a particular instance.
+handleB :: forall m n f. (Broadcast m, Broadcast n, Monad f)
+       => (n -> f ()) -> m -> f ()
+handleB g m = case eqT @m @n of
+  Just Refl -> g m
+  Nothing   -> pure ()
 
--- | 'LayoutMessages' are core messages that all layouts (especially stateful
+unhandled :: Monad x => LayoutT s (MaybeT x) a
+unhandled = lift empty
+
+
+-- | Broadcasts must be a member of this class.
+class Typeable a => Broadcast a
+
+-- | 'LayoutBroadcasts' are core broadcasts that all layouts (especially stateful
 -- layouts) should consider handling.
-data LayoutMessages = Hide  -- ^ sent when a layout becomes non-visible
+data LayoutBroadcasts = Hide  -- ^ sent when a layout becomes non-visible
     deriving Eq
-instance Message LayoutMessages
+instance Broadcast LayoutBroadcasts

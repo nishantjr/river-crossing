@@ -5,7 +5,7 @@ module Crossing.River (
       crossing
 
     , sendMessage, broadcastMessage
-    , WindowMessages(..)
+    , WindowBroadcasts(..)
 
     , Binding(..)
     , Output(..), OutputHandle, outputRect
@@ -112,10 +112,10 @@ runCrossing c st act = runStateT (runReaderT act c) st
 
 -- | These book-keeping messages allow layouts such as Workspaces to keep
 -- track of seats and outputs.
-data WindowMessages a = WindowCreated a             | WindowDestroyed a
+data WindowBroadcasts a = WindowCreated a             | WindowDestroyed a
                       | SeatCreated SeatHandle      | SeatDestroyed SeatHandle
                       | OutputCreated OutputHandle  | OutputDestroyed OutputHandle
-instance (Typeable a) => Message (WindowMessages a)
+instance (Typeable a) => Broadcast (WindowBroadcasts a)
 
 
 -- | Throw a message to the current 'LayoutClass' possibly modifying how we
@@ -126,15 +126,15 @@ instance (Typeable a) => Message (WindowMessages a)
 sendMessage :: Message m => m -> SeatHandle -> Crossing ()
 sendMessage m sh = do
     st <- liftCrossing $ get
-    layout' <- runMaybeT $ (onMessage sh $ SomeMessage m).runLayoutT st.currLayout
+    layout' <- runMaybeT $ (onMessage sh m).runLayoutT st.currLayout
     case layout' of
         Just (Changed () l') -> liftCrossing $ modify (\st' -> st'{currLayout=l'})
         _ -> pure ()
 
-broadcastMessage :: Message m => m -> Crossing ()
+broadcastMessage :: Broadcast m => m -> Crossing ()
 broadcastMessage m = do
     st <- get
-    outcome <- (onBroadcast $ SomeMessage m).runLayoutT st.currLayout
+    outcome <- (onBroadcast m).runLayoutT st.currLayout
     case outcome of
         Changed _ l' -> (liftCrossing $ modify (\st' -> st'{currLayout=l'}))
         Unchanged _ -> pure ()

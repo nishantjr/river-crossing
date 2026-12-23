@@ -83,11 +83,11 @@ instance (Eq a, Show a, Typeable a, LayoutClass l x a, MonadCrossing x)
 
     -- WindowManagement messages ----------------------------------------------
     onBroadcast m =
-           whenJust (fromMessage m) handleBroadcast
+           handleB onWindowBroadcast m
         >> forwardBroadcast m
 
     -- Workspace Management ---------------------------------------------------
-    onMessage sh m =     asum (onWorkspaceMessage <$> (fromMessage m))
+    onMessage sh m =     handleM onWorkspaceMessage m
                      <|> forwardFocused -- don't send to non-focused workspaces
                                         -- emulating XMonad's sendMessage.
       where
@@ -130,9 +130,9 @@ zoomTag tag = zoom heat cool
     cool (Just sl) l = l { workspaces = M.adjust (\ws -> ws { layout = sl }) tag l.workspaces }
 
 
-handleBroadcast :: forall l x a. (Eq a, Show a, Typeable a, MonadCrossing x, LayoutClass l x a) =>
-    WindowMessages a -> LayoutT (Workspaces l x a) x ()
-handleBroadcast (WindowCreated a) = do
+onWindowBroadcast :: forall l x a. (Eq a, Show a, Typeable a, MonadCrossing x, LayoutClass l x a) =>
+    WindowBroadcasts a -> LayoutT (Workspaces l x a) x ()
+onWindowBroadcast (WindowCreated a) = do
     l <- getLayout
     mseat <- liftCrossing firstSeat
     -- Use the workspace of the current seat if it has an output,
@@ -149,33 +149,33 @@ handleBroadcast (WindowCreated a) = do
                                     tag
                                     l.workspaces
                      }
-handleBroadcast (WindowDestroyed a) = modifyLayout $ \l ->
+
+onWindowBroadcast (WindowDestroyed a) = modifyLayout $ \l ->
      l { workspaces = fmap deleteWin l.workspaces }
   where deleteWin ws = ws { wins = delete a ws.wins }
 
-handleBroadcast (OutputCreated o) = modifyLayout $ \l ->
+onWindowBroadcast (OutputCreated o) = modifyLayout $ \l ->
     case listToMaybe $ M.keys l.workspaces \\  B.elems l.outputs of
         Nothing -> l -- No workspaces left! Nothing we can do.
         Just unassigned -> l { outputs = B.insert o unassigned l.outputs }
-handleBroadcast (OutputDestroyed o) = getLayout >>= \l ->
+onWindowBroadcast (OutputDestroyed o) = getLayout >>= \l ->
     putLayout $ l { outputs = B.delete o l.outputs
                   , unassignedSeats = [s | (s, oi') <- M.toList l.seats, o == oi'.handle]
                   }
-handleBroadcast (SeatCreated s) = getLayout >>= \l -> do
+onWindowBroadcast (SeatCreated s) = getLayout >>= \l -> do
     firstOutput <- listToMaybe . M.keys . (.outputs) <$> liftCrossing get
     case firstOutput of
         Just o  -> putLayout $ l { seats = M.insert s (SeatInfo o M.empty) l.seats }
         Nothing -> putLayout $ l { unassignedSeats = s:l.unassignedSeats }
 
-handleBroadcast (SeatDestroyed s) = getLayout >>= \l ->
+onWindowBroadcast (SeatDestroyed s) = getLayout >>= \l ->
     putLayout $ l { seats = M.delete s l.seats
                   , unassignedSeats = delete s l.unassignedSeats
                   }
 
-forwardBroadcast :: forall l x a. (Eq a, Show a, Typeable a, MonadCrossing x, LayoutClass l x a) =>
-    SomeMessage -> LayoutT (Workspaces l x a) x ()
+forwardBroadcast :: forall l x a m. (Eq a, Show a, Typeable a, MonadCrossing x, LayoutClass l x a, Broadcast m) =>
+    m -> LayoutT (Workspaces l x a) x ()
 forwardBroadcast m = zoomWorkspaces $ zoomLayout $ onBroadcast m
-  where
 
 -- | Zoom into a (Tag, Workspace) pair from the Workspaces layout
 zoomWorkspaces :: (Monoid r, Monad x) =>
