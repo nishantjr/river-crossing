@@ -27,8 +27,10 @@ main = crossing $ CrossingConfig {
         [ ((_a_, xkb_key_t),     const $ shell "alacritty")
         , ((_a_, xkb_key_d),     const $ shell "bemenu-run")
 
-        , ((_a_, xkb_key_j),     focusNext)
-        , ((_a_, xkb_key_k),     focusPrev)
+        , ((_a_, xkb_key_h),     I3.focus       I3.Left)
+        , ((_a_, xkb_key_j),     I3.focus       I3.Down)
+        , ((_a_, xkb_key_k),     I3.focus       I3.Up)
+        , ((_a_, xkb_key_l),     I3.focus       I3.Right)
 
         , ((_as, xkb_key_h),     I3.moveFocused I3.Left)
         , ((_as, xkb_key_j),     I3.moveFocused I3.Down)

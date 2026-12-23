@@ -1,9 +1,11 @@
+{-# LANGUAGE TypeFamilies #-}
+
 module Crossing.Layout.I3
   ( I3(..), emptyI3
   , Tree(..), Weighted(..)
   , Orientation(..) , Direction(..)
-  , I3Message(..)
-  , moveFocused, growFocused
+  , I3Message(..), GetNeighbourMessage(..)
+  , focus, moveFocused, growFocused
   , placeNearFocused
  -- unit-testing
   , modifyAtLocMaybe
@@ -13,10 +15,12 @@ module Crossing.Layout.I3
 
 import           Prelude hiding (Left, Right)
 
+import           Control.Applicative
 import           Control.Monad.Extra
 import           Control.Monad.Trans
 import           Control.Monad.Trans.Maybe
 import           Data.Foldable (toList, find)
+import           Data.Kind
 import           Data.Maybe
 import           Data.Typeable
 
@@ -62,6 +66,20 @@ placeNearFocused w = void $ runMaybeT $ do
     seat <- MaybeT River.firstSeat
     fwin <- MaybeT . River.focusedWindow $ seat
     lift $ River.sendMessage (PlaceWindowAt w fwin) seat
+
+focus :: Direction -> SeatHandle -> Crossing ()
+focus d sh = void $ runMaybeT $ do -- throws away typw
+    f <- MaybeT $ River.focusedWindow sh
+    mn <- MaybeT $ River.sendMessage (GetNeighbour d f) sh
+    whenJust mn $ \n ->
+      lift $ River.focusWindow n sh
+
+type GetNeighbourMessage :: Type -> Type
+data GetNeighbourMessage a = GetNeighbour Direction a
+deriving instance (Show a) => Show (GetNeighbourMessage a)
+instance (Typeable a) => Message (GetNeighbourMessage a) where
+    type Reply (GetNeighbourMessage a) = Maybe a
+
 
 
 -- Tree datastructure representing the layout.
@@ -183,7 +201,8 @@ instance (Eq a, Show a, Typeable a, Monad x) => LayoutClass I3 x a where
                   Window   a -> Split Horizontal  $ addedWWins ++ [weighted1 $ Window a]
                   Split o as -> Split o           $ addedWWins ++ as
 
-    onMessage _ m = zoomTree $ handleM onI3Message m
+    onMessage _ m = (zoomTree $ handleM onI3Message m)
+                <|> (zoomTree $ handleM onGetNeighbour m)
       where
         onI3Message :: I3Message a -> LayoutT (Tree a) (MaybeT x) ()
         onI3Message (Wrap o a)   = modifyLayoutMaybe $ modifyAtLocMaybe a (wrap o)
@@ -196,6 +215,11 @@ instance (Eq a, Show a, Typeable a, Monad x) => LayoutClass I3 x a where
           (Loc f ((SplitCtx w o ls rs):ps)) -> Just $ Loc f $ (SplitCtx w o          (weighted1 (Window win):ls) rs):ps
           (Loc f [])                        -> Just $ Loc f $ (SplitCtx 1 Horizontal [weighted1 $ Window win]    []):[]
 
+        onGetNeighbour (GetNeighbour d a) = getLayout >>= \t ->
+            case (findWindow (== a) (top t)) of
+                Just loc -> case (findOrientedContext (toOrientation d) loc.context) of
+                             _ -> pure Nothing
+                Nothing -> pure Nothing
 
 zoomTree :: Functor m => LayoutT (Tree w) m a -> LayoutT (I3 x w) m a
 zoomTree f = (zoom (\(I3 t) -> t) (\tree _ -> (I3 tree)) f)
