@@ -22,9 +22,10 @@ Our first goal is to get something we can use as a daily driver:
 - [x] Remove dependency on focused window from Layouts (i.e. move from StackSet
       to plain list of Windows.
 - [x] Layout combinator for Full
-- [ ] Layout combinator for Workspaces
+- [x] Layout combinator for Workspaces
 - [x] Layout combinator for Floating
-- [ ] Port pure portions of BSP Layout
+- [x] Port pure portions of BSP Layout (Done as Layout.I3)
+
 - [ ] Inform River re the stacking order
 
 - [ ] Allow layouts to garbage collect destroyed windows.
@@ -35,7 +36,7 @@ Our first goal is to get something we can use as a daily driver:
 - [ ] Clean up abstractions
 
 - [ ] Lifetime management of WM objects
-      (send destroy messages to server; send bookkeeping messages to layouts etc)
+      (send destroy messages to server; done: send bookkeeping messages to layouts)
 
 - [x] `sendMessage` and multi-seat? Layouts such as Workspaces and XMonad's
       Magnifier need to be aware of the focused window in order to forward
@@ -47,6 +48,8 @@ Our first goal is to get something we can use as a daily driver:
 
       At the same time other messages may be triggered outside the context of
       seats: e.g. the `Hide` messasge during the doLayout function of `(|||)`.
+
+      (Done via separation of sendMessage and doBroadcast)
 
 - [ ] Explore the lens/optics packages and see if they are useful.
 
